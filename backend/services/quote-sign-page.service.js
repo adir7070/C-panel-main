@@ -50,6 +50,8 @@ h2{font-size:19px;color:var(--navy);font-weight:800;margin-bottom:4px}
 .svc small{display:block;color:var(--muted);font-size:13px;line-height:1.4}
 .svc .p{white-space:nowrap;font-weight:700;color:var(--navy);font-family:'Rubik',Arial}
 .svc .p small{text-align:left}
+.svc .feat{list-style:none;margin-top:6px;font-size:13px;color:var(--muted);line-height:1.45}
+.svc .feat li{padding:3px 0}.svc .feat b{display:inline;font-size:13px}
 .note{font-size:13px;color:var(--muted);margin-top:8px}
 ul.terms{list-style:none;display:grid;gap:8px}
 ul.terms li{display:flex;gap:10px;font-size:14px}
@@ -123,9 +125,14 @@ ul.terms li::before{content:"✓";flex:none;width:22px;height:22px;border-radius
 @media (min-width:600px){body{padding-bottom:120px}.wrap{padding-top:22px}}
 `;
 
+/* A package line lists what it includes (frozen on the quote line). */
+const featuresHtml = l => (l.isPackage && l.features?.length
+  ? `<ul class="feat">${l.features.map(f => `<li><b>${esc(f.name)}</b> · ${esc(f.detail)}</li>`).join("")}</ul>`
+  : "");
+
 function servicesHtml(lines, monthly) {
   return lines.filter(l => (l.billing === "monthly") === monthly).map(l => `
-    <div class="svc"><div><b>${esc(l.name)}${l.qty > 1 ? ` ×${l.qty}` : ""}</b><small>${esc(l.description)}</small></div>
+    <div class="svc"><div><b>${esc(l.name)}${l.qty > 1 ? ` ×${l.qty}` : ""}</b><small>${esc(l.description)}</small>${featuresHtml(l)}</div>
     <div class="p">${fm(l.price * l.qty)}${monthly ? '<small>לחודש</small>' : ""}</div></div>`).join("");
 }
 

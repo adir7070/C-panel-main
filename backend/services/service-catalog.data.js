@@ -1,5 +1,6 @@
-/* Dashen Media Tech price list — the 64 services of the sales kit
-   ("ערכת הכשרה למכירות", 12.11.2026, chapter 02), in kit order.
+/* Dashen Media Tech price list — the 2 monthly packages (PACKAGES, below)
+   and the 64 services of the sales kit ("ערכת הכשרה למכירות", 12.11.2026,
+   chapter 02), in kit order. Prices raised 2026-12-02 (PRICE_RAISES).
 
    Seeded into cpanel_products as kind "service" by
    cpanel-products.service.seedDefaults() (insert-if-missing by key, so a
@@ -15,6 +16,7 @@
                quote builder's search. */
 
 const CATEGORIES = [
+  { key: "packages",     order: 0,  name: "חבילות" },
   { key: "web",          order: 1,  name: "אתר ונוכחות דיגיטלית" },
   { key: "ads",          order: 2,  name: "פרסום ממומן" },
   { key: "leads",        order: 3,  name: "לידים, CRM ו-WhatsApp" },
@@ -35,17 +37,17 @@ const SERVICES = [
   S("web", "website", "אתר אינטרנט", "אתר תדמית מותאם לנייד, כולל דומיין, אחסון ועיצוב", "core", "setup", 3000, "website אתר תדמית wordpress elementor דומיין אחסון"),
   S("web", "landing_page", "דף נחיתה", "עמוד אחד ממוקד להמרה, לקמפיין או לשירות מסוים", "core", "setup", 1080, "landing page lp עמוד נחיתה"),
   S("web", "google_business", "הקמת Google Business Profile", "פרופיל עסק בגוגל ובמפות: שעות, תמונות, ביקורות", "addon", "setup", 300, "google business profile גוגל מפות maps ביקורות gmb"),
-  S("web", "seo_blog", "SEO לאתר + בלוג / מאמרים", "קידום אורגני שוטף ומאמרים שמביאים תנועה מגוגל", "addon", "monthly", 300, "seo קידום אורגני בלוג מאמרים גוגל"),
+  S("web", "seo_blog", "SEO לאתר + בלוג / מאמרים", "קידום אורגני שוטף ומאמרים שמביאים תנועה מגוגל", "addon", "monthly", 350, "seo קידום אורגני בלוג מאמרים גוגל"),
   S("web", "site_content", "ניהול תוכן באתר", "עדכון עמודים, טקסטים ותמונות באופן שוטף", "addon", "monthly", 400, "content cms עדכון אתר"),
   S("web", "site_speed", "אופטימיזציה למהירות האתר", "קיצור זמן טעינה, שמשפר המרות ודירוג", "addon", "setup", 300, "speed מהירות טעינה performance"),
   S("web", "site_security_backup", "אבטחה וגיבויים", "הקשחת האתר וגיבוי קבוע", "addon", "setup", 840, "security backup אבטחה גיבוי"),
   S("web", "analytics_setup", "חיבור Analytics + Search Console + Google Ads", "מדידה מלאה: מאיפה מגיעים גולשים ומה הם עושים", "addon", "setup", 840, "google analytics ga4 search console google ads מדידה"),
 
   // 2 · פרסום ממומן
-  S("ads", "meta_campaigns", "ניהול קמפיינים + סושיאל ב-Meta", "קמפיינים בפייסבוק ובאינסטגרם יחד עם ניהול העמודים", "core", "monthly", 1000, "meta facebook instagram פייסבוק אינסטגרם קמפיין ממומן"),
-  S("ads", "tiktok_ads", "TikTok Ads", "קמפיינים ממומנים בטיקטוק", "addon", "monthly", 800, "tiktok טיקטוק ממומן קמפיין"),
-  S("ads", "audiences", "יצירת קהלים + קבוצות", "בניית קהלי יעד, קהלים דומים ורימרקטינג", "addon", "monthly", 670, "audiences lookalike remarketing רימרקטינג קהל"),
-  S("ads", "campaign_optimization", "אופטימיזציה שוטפת לקמפיינים", "בדיקות ושיפור מתמיד להורדת עלות לליד", "addon", "monthly", 910, "optimization אופטימיזציה עלות לליד cpl"),
+  S("ads", "meta_campaigns", "ניהול קמפיינים + סושיאל ב-Meta", "קמפיינים בפייסבוק ובאינסטגרם יחד עם ניהול העמודים", "core", "monthly", 1150, "meta facebook instagram פייסבוק אינסטגרם קמפיין ממומן"),
+  S("ads", "tiktok_ads", "TikTok Ads", "קמפיינים ממומנים בטיקטוק", "addon", "monthly", 920, "tiktok טיקטוק ממומן קמפיין"),
+  S("ads", "audiences", "יצירת קהלים + קבוצות", "בניית קהלי יעד, קהלים דומים ורימרקטינג", "addon", "monthly", 770, "audiences lookalike remarketing רימרקטינג קהל"),
+  S("ads", "campaign_optimization", "אופטימיזציה שוטפת לקמפיינים", "בדיקות ושיפור מתמיד להורדת עלות לליד", "addon", "monthly", 1050, "optimization אופטימיזציה עלות לליד cpl"),
 
   // 3 · לידים, CRM ו-WhatsApp
   S("leads", "crm", "מערכת CRM", "מקום אחד לכל הלידים והלקוחות, עם סטטוסים ומעקב", "core", "setup", 2160, "crm ניהול לקוחות לידים"),
@@ -68,7 +70,7 @@ const SERVICES = [
   S("social", "facebook_mgmt", "ניהול Facebook", "ניהול שוטף של העמוד", "core", "monthly", 1020, "facebook פייסבוק סושיאל"),
   S("social", "tiktok_mgmt", "ניהול TikTok", "ניהול שוטף של החשבון", "addon", "monthly", 1380, "tiktok טיקטוק סושיאל"),
   S("social", "content_creation", "יצירת תוכן", "כתיבה והפקה של תוכן שוטף", "addon", "monthly", 1140, "content תוכן כתיבה"),
-  S("social", "post_design", "עיצוב פוסטים", "עיצוב גרפי לפוסטים בשפת המותג", "addon", "monthly", 840, "design עיצוב גרפי פוסטים"),
+  S("social", "post_design", "עיצוב פוסטים", "עיצוב גרפי לפוסטים בשפת המותג", "addon", "monthly", 970, "design עיצוב גרפי פוסטים"),
   S("social", "content_planning", "תכנון תוכן חודשי", "לוח תוכן מראש לכל החודש", "addon", "monthly", 360, "planning גאנט לוח תוכן"),
   S("social", "reels", "יצירת Reels", "סרטונים קצרים לרשתות", "addon", "setup", 840, "reels רילס סרטון וידאו video", true),
   S("social", "video_editing", "עריכת סרטונים", "עריכה של חומר מצולם קיים", "addon", "setup", 660, "video editing עריכה סרטון וידאו", true),
@@ -116,15 +118,110 @@ const SERVICES = [
   S("infra", "uptime_monitoring", "ניטור תקלות", "התראה כשהאתר נופל", "addon", "monthly", 480, "monitoring uptime ניטור התראה"),
 ];
 
-/* The kit's example combinations (chapter 02, "דוגמאות חישוב") — offered in
-   the quote builder as one-click starting points. Not official packages. */
-const QUICK_STARTS = [
-  { key: "quick_start", name: "התחלה מהירה", description: "דף נחיתה + קמפיינים וסושיאל ב-Meta",
-    services: ["landing_page", "meta_campaigns"] },
-  { key: "clinic", name: "קליניקה / נותן שירות", description: "דף נחיתה, Google Business, WhatsApp Business, תזכורות + Meta",
-    services: ["landing_page", "google_business", "whatsapp_business", "reminders", "meta_campaigns"] },
-  { key: "online_store", name: "חנות אונליין", description: "אתר, סליקה, ניהול מוצרים, עגלות נטושות + Meta ו-SEO",
-    services: ["website", "payments_clearing", "product_mgmt", "abandoned_carts", "meta_campaigns", "seo_blog"] },
+/* The two monthly management packages ("חבילות שירות · שיווק דיגיטלי",
+   deshen-packages.pdf, added 2026-12-02). They are the only packages, and
+   the first options in the quote builder (category "packages", order 0). A
+   package is ONE monthly quote line, so a signed quote charges it every
+   month and keeps charging after the commitment until an admin stops the
+   billing (quote-payment.service).
+
+     includes: the catalog services the package covers, × qty. The PDF lines
+               with no catalog service are left out (user-approved mapping,
+               2026-12-02; organic social counts as part of meta_campaigns).
+               The MONTHLY ones are the package's value bought separately,
+               which must stay ≥ PACKAGE_MIN_MARKUP × its price (user rule,
+               "at least 30%, only raise"). One-time / per-order services are
+               included but not counted.
+     features: the package as the PDF lists it, shown in the quote document
+               and on the signing page. */
+const PACKAGE_MIN_MARKUP = 1.3;
+
+const F = (name, detail) => ({ name, detail });
+
+const PACKAGES = [
+  {
+    category: "packages", key: "package_small_business", name: "חבילת עסקים קטנים",
+    description: "דמי ניהול חודשיים לבעלי מקצוע, קליניקות, חנויות, יועצים ועסקים מקומיים. תקציב מדיה מומלץ: 2,000–6,000 ₪ לחודש, משולם ישירות לפלטפורמות.",
+    role: "core", billing: "monthly", price: 2500, onDemand: false, isPackage: true,
+    keywords: "חבילה חבילות package עסקים קטנים חבילה 1 דמי ניהול small business",
+    includes: [
+      { key: "meta_campaigns", qty: 1 },
+      { key: "post_design", qty: 1 },
+      { key: "seo_blog", qty: 1 },
+      { key: "campaign_optimization", qty: 1 },
+      { key: "google_business", qty: 1 },
+      { key: "analytics_setup", qty: 1 },
+      { key: "auto_emails", qty: 1 },
+      { key: "copywriting", qty: 1 },
+    ],
+    features: [
+      F("אסטרטגיה", "אפיון העסק, המתחרים והיתרון היחסי"),
+      F("פסיכולוגיית לקוחות", "קהלי יעד, חסמים ולחצנים רגשיים"),
+      F("Facebook & Instagram", "הקמה וניהול קמפיינים ממומנים"),
+      F("Google Ads", "קמפיין חיפוש ממוקד בהתאם לחבילה"),
+      F("קריאייטיב", "4–6 עיצובים בחודש"),
+      F("קופירייטינג", "מסרים ומודעות מניעות לפעולה"),
+      F("סושיאל אורגני", "4–6 פרסומים בחודש"),
+      F("SEO", "אופטימיזציה בסיסית ל-10–15 ביטויים"),
+      F("GEO AI", "תשתית ראשונית לנוכחות במנועי AI"),
+      F("Google Business", "אופטימיזציה לכרטיס העסק"),
+      F("אוטומציות", "העברת לידים למייל או לגיליון"),
+      F("מדידה", "פיקסל ומעקב המרות בסיסי"),
+      F("אופטימיזציה", "בדיקה ושיפור שבועיים"),
+      F("דוחות וליווי", "דוח ופגישת אסטרטגיה חודשיים"),
+    ],
+  },
+  {
+    category: "packages", key: "package_growing_business", name: "חבילת עסקים בצמיחה",
+    description: "דמי ניהול חודשיים לחברות בצמיחה, רשתות קטנות, מרכזים רפואיים, חברות שירותים ואיקומרס. תקציב מדיה מומלץ: 8,000–35,000 ₪ לחודש, משולם ישירות לפלטפורמות.",
+    role: "core", billing: "monthly", price: 5000, onDemand: false, isPackage: true,
+    keywords: "חבילה חבילות package עסקים בצמיחה חבילה 2 דמי ניהול growth",
+    includes: [
+      { key: "meta_campaigns", qty: 1 },
+      { key: "post_design", qty: 2 },
+      { key: "seo_blog", qty: 2 },
+      { key: "campaign_optimization", qty: 1 },
+      { key: "tiktok_ads", qty: 1 },
+      { key: "audiences", qty: 1 },
+      { key: "google_business", qty: 1 },
+      { key: "analytics_setup", qty: 1 },
+      { key: "auto_emails", qty: 1 },
+      { key: "auto_whatsapp", qty: 1 },
+      { key: "copywriting", qty: 1 },
+      { key: "video_editing", qty: 4 },
+    ],
+    features: [
+      F("אסטרטגיה ומחקר", "תוכנית רבעונית, מתחרים, בידול והזדמנויות"),
+      F("פסיכולוגיה שיווקית", "פרסונות ומסרים לכל קהל"),
+      F("Meta Ads", "ניהול מערך קמפיינים מלא"),
+      F("Google Ads", "Search, Display, Performance Max לפי הצורך"),
+      F("TikTok / YouTube", "ערוץ נוסף בהתאם לקהל"),
+      F("רימרקטינג", "קהלים ומשפכי שיווק"),
+      F("קריאייטיב", "8–15 עיצובים בחודש"),
+      F("סושיאל אורגני", "8–12 פרסומים בחודש"),
+      F("הפקת וידאו", "עד יום צילום מרוכז בחודש"),
+      F("עריכה ותסריטאות", "4–8 סרטונים קצרים, הוקים ותסריטים"),
+      F("SEO", "30 ביטויים מרכזיים ומחקר כ-200 משנים"),
+      F("GEO AI", "שיפור נוכחות במנועי תשובות AI"),
+      F("Google Business", "ניהול ואופטימיזציה שוטפת"),
+      F("דפי נחיתה ו-CRO", "שיפור דפים קיימים ויחסי המרה"),
+      F("אוטומציות", "חיבור לידים ל-CRM, מייל ו-WhatsApp"),
+      F("A/B Testing", "בדיקת מסרים, קהלים וקריאייטיבים"),
+      F("מדידה", "GA4, GTM ומעקב המרות"),
+      F("דוחות וליווי", "דוח עסקי ושתי פגישות בחודש"),
+    ],
+  },
+];
+
+/* One-off price raises, applied once per database on boot
+   (cpanel-products.service.applyPriceRaises, marker in `migrations`). Each
+   key is raised to its price in SERVICES above and never lowered.
+     2026-12-02: +14.8% on the monthly services the packages are made of,
+     the smallest single raise that puts both packages' separate value at
+     ≥130% of the package price (2,500 → 3,520 · 5,000 → 6,530). */
+const PRICE_RAISES = [
+  { id: "prices-2026-12-02-packages",
+    keys: ["meta_campaigns", "post_design", "seo_blog", "campaign_optimization", "tiktok_ads", "audiences"] },
 ];
 
 /* "שילובים שעובדים יחד" (chapter 01) — the builder suggests the missing
@@ -138,4 +235,4 @@ const COMBOS = [
   { services: ["crm", "whatsapp_ai_bot", "quotes_system"], solves: "הליד מסונן, נרשם ומקבל הצעה בלי עבודה ידנית" },
 ];
 
-module.exports = { CATEGORIES, SERVICES, QUICK_STARTS, COMBOS };
+module.exports = { CATEGORIES, SERVICES, PACKAGES, PACKAGE_MIN_MARKUP, PRICE_RAISES, COMBOS };

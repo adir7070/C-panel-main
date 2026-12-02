@@ -5,16 +5,19 @@
  * Collection: cpanel_products
  *
  * Since 2026-11-22 the catalog is the 64 services of the Dashen sales kit
- * (kind "service", seeded from service-catalog.data.js). The old Iconiq-era
- * kinds (item / prebuilt / social / coins) were deleted at the user's request
- * and are no longer seeded; listAll() still returns their (now empty) groups
- * so old readers keep working.
+ * (kind "service", seeded from service-catalog.data.js); since 2026-12-02 it
+ * also holds the 2 monthly packages (kind "service", category "packages",
+ * isPackage). The old Iconiq-era kinds (item / prebuilt / social / coins)
+ * were deleted at the user's request and are no longer seeded; listAll()
+ * still returns their (now empty) groups so old readers keep working.
  *
  * Service document:
  *   { _id, key, kind: "service", active, sortOrder, createdAt, updatedAt,
  *     name, description, category, categoryName, categoryOrder,
  *     role: "core"|"addon", billing: "setup"|"monthly", onDemand, price,
  *     keywords }
+ * A package adds { isPackage: true, includes: [{ key, qty }],
+ *   features: [{ name, detail }] }; listAll() adds its separateValue.
  */
 const { getDB } = require("../config/db");
 
@@ -23,17 +26,30 @@ const col = () => getDB().collection(COL);
 
 /* ── Defaults — the sales-kit services, inserted when missing ───────── */
 
-const { CATEGORIES, SERVICES } = require("./service-catalog.data");
+const { CATEGORIES, SERVICES, PACKAGES, PACKAGE_MIN_MARKUP, PRICE_RAISES } = require("./service-catalog.data");
 const CATEGORY_BY_KEY = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
 
-const DEFAULT_SERVICES = SERVICES.map((svc, i) => ({
+const DEFAULT_SERVICES = [...PACKAGES, ...SERVICES].map((svc, i) => ({
   ...svc,
   kind: "service",
   categoryName: CATEGORY_BY_KEY[svc.category]?.name || "",
-  categoryOrder: CATEGORY_BY_KEY[svc.category]?.order || 99,
+  categoryOrder: CATEGORY_BY_KEY[svc.category]?.order ?? 99,
   onDemand: !!svc.onDemand,
   sortOrder: i + 1,
 }));
+const DEFAULT_BY_KEY = new Map(DEFAULT_SERVICES.map(s => [s.key, s]));
+
+/* What a package's services cost bought one by one, per month: its
+   MONTHLY included services × qty at today's catalog prices (byKey: key →
+   service doc). One-time and per-order services are included in the
+   package but not counted (user rule, 2026-12-02). */
+function packageValue(pkg, byKey) {
+  return (pkg?.includes || []).reduce((sum, inc) => {
+    const s = byKey.get(inc.key);
+    if (!s || s.active === false || s.billing !== "monthly" || s.onDemand) return sum;
+    return sum + (Number(s.price) || 0) * (Number(inc.qty) || 1);
+  }, 0);
+}
 
 const ALL_DEFAULTS = DEFAULT_SERVICES;
 
@@ -76,6 +92,51 @@ async function seedDefaults() {
     }
     console.log(`[cpanel-products] seeded ${toInsert.length} default products`);
   }
+  await applyPriceRaises();
+  await checkPackageMarkup();
+}
+
+/* PRICE_RAISES (service-catalog.data.js): each one runs once per database.
+   $max only ever raises, so a price already higher in the DB is kept, and
+   re-running after a crash half-way is harmless; the marker is written
+   last. */
+async function applyPriceRaises() {
+  const migrations = getDB().collection("migrations");
+  for (const raise of PRICE_RAISES) {
+    if (await migrations.findOne({ _id: raise.id })) continue;
+    const changes = [];
+    for (const key of raise.keys) {
+      const target = DEFAULT_BY_KEY.get(key)?.price;
+      if (!Number.isFinite(target)) continue;
+      const doc = await col().findOne({ key, kind: "service" }, { projection: { price: 1 } });
+      if (!doc) continue;
+      if (!(Number(doc.price) >= target)) {
+        await col().updateOne({ _id: doc._id }, { $max: { price: target }, $set: { updatedAt: new Date() } });
+      }
+      changes.push({ key, before: doc.price, after: Math.max(Number(doc.price) || 0, target) });
+    }
+    await migrations.updateOne(
+      { _id: raise.id },
+      { $setOnInsert: { appliedAt: new Date(), changes } },
+      { upsert: true },
+    );
+    console.log(`[cpanel-products] ${raise.id}: ${changes.map(c => `${c.key} ${c.before}→${c.after}`).join(", ")}`);
+  }
+}
+
+/* The packages' rule: bought separately, their services cost at least
+   PACKAGE_MIN_MARKUP × the package. Nothing enforces it when a price is
+   edited in the DB, so every boot says so in the log. */
+async function checkPackageMarkup() {
+  const docs = await col().find({ kind: "service", active: { $ne: false } }).toArray();
+  const byKey = new Map(docs.map(d => [d.key, d]));
+  for (const pkg of docs.filter(d => d.isPackage)) {
+    const value = packageValue(pkg, byKey);
+    const min = Math.ceil(pkg.price * PACKAGE_MIN_MARKUP);
+    if (value < min) {
+      console.warn(`[cpanel-products] package ${pkg.key}: services bought separately cost ${value}/month, below ${min} (${Math.round((PACKAGE_MIN_MARKUP - 1) * 100)}% over ${pkg.price}) — raise their prices`);
+    }
+  }
 }
 
 /** Return the catalog grouped by kind. */
@@ -85,8 +146,10 @@ async function listAll() {
   const prebuilt = docs.filter(d => d.kind === "prebuilt");
   const social   = docs.filter(d => d.kind === "social");
   const coins    = docs.filter(d => d.kind === "coins");
+  const byKey = new Map(docs.filter(d => d.kind === "service").map(d => [d.key, d]));
   const services = docs
     .filter(d => d.kind === "service")
+    .map(d => (d.isPackage ? { ...d, separateValue: packageValue(d, byKey) } : d))
     .sort((x, y) => (x.categoryOrder - y.categoryOrder) || (x.sortOrder - y.sortOrder));
   return { items, prebuilt, social, coins, services, categories: CATEGORIES };
 }
@@ -163,5 +226,6 @@ module.exports = {
   deleteProduct,
   getPackageByKey,
   computeCustomBuilderTotal,
+  packageValue,
   DEFAULT_SERVICES,
 };

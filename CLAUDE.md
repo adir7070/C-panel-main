@@ -147,12 +147,32 @@ GitHub integration from `main` of adir7070/C-panel-main (no GitHub Actions).
   which returns different data.
 
 ### Price list & quotes (הצעות מחיר)
-- **Catalog = the 64 services of the Dashen sales kit**, in 10 categories.
-  The single source is `backend/services/service-catalog.data.js`, which
-  also holds the kit's quick starts and "works well together" combos.
+- **Catalog = 2 monthly packages + the 64 services of the Dashen sales
+  kit**, in 10 categories. The single source is
+  `backend/services/service-catalog.data.js`, which also holds the kit's
+  "works well together" combos (the kit's quick starts were removed
+  2026-12-02 at the user's request: the packages are the only packages).
   Services are stored in `cpanel_products` as `kind: "service"`. Boot
   seeding (`cpanel-products.service.seedDefaults`) only inserts missing
   keys, so a price edited in the DB survives restarts.
+- **Packages** (from `deshen-packages.pdf`, added 2026-12-02):
+  "חבילת עסקים קטנים" 2,500 and "חבילת עסקים בצמיחה" 5,000 ₪/month, category
+  `packages` (order 0, first in the builder), `isPackage`.
+  - Each has `includes` (catalog services × qty, user-approved mapping;
+    PDF lines with no catalog service are left out) and `features` (the PDF
+    lines, frozen on the quote line and shown in the document and on
+    `/sign`).
+  - Rule (user): the package's MONTHLY included services bought separately
+    must cost ≥ 130% of the package (`PACKAGE_MIN_MARKUP`; one-time /
+    per-order services don't count). `listAll()` returns it as
+    `separateValue`; every boot logs a warning if a package breaks it.
+  - A package is one monthly line, qty 1, at most one per quote. A signed
+    quote's subscription keeps charging after the commitment until an admin
+    stops it, but only with `QUOTE_MONTHLY_BILLING=on`.
+- **Price raises** run once per DB on boot: `PRICE_RAISES` in the data file,
+  `$max` to the data-file price (never lowers), marker in `migrations`.
+  `prices-2026-12-02-packages` raised the 6 monthly services the packages
+  are made of by ~14.8%.
 - The old Iconiq products (`item` / `prebuilt` / `social` / `coins`) were
   deleted at the user's request on 2026-11-22 and are no longer seeded.
   `refreshSocialDefaults` is gone. Wiping them from a DB is a one-off:
@@ -186,8 +206,9 @@ GitHub integration from `main` of adir7070/C-panel-main (no GitHub Actions).
 - UI: `src/components/quotes/QuoteBuilder.tsx` is a full-screen builder.
   - Smart search lives in `src/lib/serviceSearch.ts`: Hebrew normalization,
     synonyms, one-typo tolerance and "עד 1000"-style price filters.
-  - Also: billing/role/category filters, quick starts, combo suggestions,
-    and keyboard control (`/`, ↑↓, Enter).
+  - Also: billing/role/category filters, combo suggestions, packages first
+    (choosing one replaces the other; services it covers are tagged
+    "כלול בחבילה"), and keyboard control (`/`, ↑↓, Enter).
   - `QuoteCard` sits in the "קטלוג אישי" tab, on both the client page and
     the lead screen.
 - **Signing.**

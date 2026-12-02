@@ -4327,12 +4327,12 @@ exports.buildDigestItems = buildDigestItems;
 exports.listProducts = async (req, res) => {
   try {
     const catalog = await productsSvc.listAll();
-    /* The quote builder's one-click starting points and "combinations
-       that work together" — both from the sales kit. The discount cap is
-       the caller's own (agents.maxDiscountPct, default 10%). */
-    const { QUICK_STARTS, COMBOS } = require("../services/service-catalog.data");
+    /* The sales kit's "combinations that work together" for the quote
+       builder. The discount cap is the caller's own (agents.maxDiscountPct,
+       default 10%). */
+    const { COMBOS } = require("../services/service-catalog.data");
     const { maxDiscountFor, VAT_PCT } = require("../services/quote.service");
-    res.json({ ...catalog, quickStarts: QUICK_STARTS, combos: COMBOS, quoteRules: { maxDiscountPct: maxDiscountFor(req.agent), vatPct: VAT_PCT } });
+    res.json({ ...catalog, combos: COMBOS, quoteRules: { maxDiscountPct: maxDiscountFor(req.agent), vatPct: VAT_PCT } });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

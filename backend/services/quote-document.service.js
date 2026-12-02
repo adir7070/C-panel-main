@@ -49,6 +49,10 @@ const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d
 const blank = '<span class="blank"></span>';
 const val = v => (v != null && String(v).trim() ? esc(v) : blank);
 
+const PACKAGE_CSS = ".card.pkg{margin:12px 0;break-inside:auto} .card.pkg h4{font-size:16px}\n" +
+  ".feat{list-style:none;display:grid;grid-template-columns:1fr 1fr;column-gap:22px;margin-top:10px}\n" +
+  ".feat li{display:flex;gap:10px;padding:6px 0;border-top:1px solid #D9E2E8;font-size:13px;break-inside:avoid} .feat b{flex:none;width:140px;color:#0C2347} .feat span{color:#54627A}";
+
 function stripe() {
   return '<div class="stripe">' + ["#F2603D", "#F7A832", "#F9DF3A", "#36C77F", "#2F84CF"].map(c => `<i style="background:${c}"></i>`).join("") + "</div>";
 }
@@ -73,11 +77,21 @@ function cover(q, T, L) {
  <div><small>יצירת קשר</small><b>${esc(COMPANY.phone)}</b><div style="font-size:12.5px;color:#54627A">${esc(COMPANY.email)} · ${esc(COMPANY.site)}</div></div></div></section>`;
 }
 
+/* A package line (service-catalog.data.js PACKAGES): full width, with the
+   package's features as frozen on the quote line. */
+function packageCard(l) {
+  const f = l.features || [];
+  return `<div class="card w pkg"><h4>${esc(l.name)}<span class="pill p-m">חבילה חודשית</span></h4><p>${esc(l.description)}</p>` +
+    (f.length ? `<ul class="feat">${f.map(x => `<li><b>${esc(x.name)}</b><span>${esc(x.detail)}</span></li>`).join("")}</ul>` : "") + "</div>";
+}
+
 function included(L) {
   const card = l => `<div class="card w"><h4>${esc(l.name)}${l.qty > 1 ? " ×" + l.qty : ""}</h4><p>${esc(l.description)}</p></div>`;
+  const pkgs = L.m.filter(l => l.isPackage);
+  const rest = L.m.filter(l => !l.isPackage);
   let h = "";
   if (L.s.length) h += `<div class="blockhd"><span class="pill p-s">הקמה חד-פעמית</span></div><div class="grid g3">${L.s.map(card).join("")}</div>`;
-  if (L.m.length) h += `<div class="blockhd"><span class="pill p-m">חודשי</span></div><div class="grid g3">${L.m.map(card).join("")}</div>`;
+  if (L.m.length) h += `<div class="blockhd"><span class="pill p-m">חודשי</span></div>${pkgs.map(packageCard).join("")}${rest.length ? `<div class="grid g3">${rest.map(card).join("")}</div>` : ""}`;
   return `<section class="page"><div class="eyebrow">01 · מי אנחנו ומה כלול</div><h2>דשן מדיה טק</h2>${ABOUT_HTML}<h3>מה כלול בהצעה</h3>${h || '<p class="lead">עדיין לא נבחרו שירותים.</p>'}</section>`;
 }
 
@@ -186,7 +200,7 @@ function renderQuoteHtml(q, { signed = null } = {}) {
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..800&family=Heebo:wght@400;500;700&display=swap">
-<style>${CSS}\n${TOOLBAR_CSS}</style><style>${pageCss(q)}</style></head><body class="nohl">
+<style>${CSS}\n${PACKAGE_CSS}\n${TOOLBAR_CSS}</style><style>${pageCss(q)}</style></head><body class="nohl">
 <div class="tb"><button type="button" onclick="window.print()">הדפסה / שמירה כ-PDF</button><span>הצעה מס׳ ${esc(q.quoteNo)}</span>${signed ? `<span class="ok">✓ נחתם ${ilParts(signed.at).date}</span>` : ""}</div>
 <div class="wrap"><main id="doc">${cover(q, T, L)}${included(L)}${billing(q, T, L)}${terms(q, T)}${agreement(q, T, signed)}${signature(q, T, L, signed)}</main></div>
 </body></html>`;

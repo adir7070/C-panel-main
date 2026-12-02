@@ -24,16 +24,22 @@ export interface CatalogService {
   price: number;
   keywords?: string;
   sortOrder: number;
+  /* A monthly package (category "packages"): the catalog services it
+     covers, its features as the price list shows them, and what its monthly
+     services cost bought separately (computed by the server). */
+  isPackage?: boolean;
+  includes?: { key: string; qty: number }[];
+  features?: PackageFeature[];
+  separateValue?: number;
 }
 
+export interface PackageFeature { name: string; detail: string }
 export interface ServiceCategory { key: string; order: number; name: string }
-export interface QuickStart { key: string; name: string; description: string; services: string[] }
 export interface ServiceCombo { services: string[]; solves: string }
 
 export interface ServiceCatalog {
   services: CatalogService[];
   categories: ServiceCategory[];
-  quickStarts: QuickStart[];
   combos: ServiceCombo[];
   quoteRules: { maxDiscountPct: number; vatPct: number };
 }
@@ -49,6 +55,9 @@ export interface QuoteLine {
   qty: number;
   category?: string;
   role?: "core" | "addon";
+  /** A package line: always quantity 1, at most one per quote. */
+  isPackage?: boolean;
+  features?: PackageFeature[];
 }
 
 export interface QuoteClient {
@@ -185,7 +194,6 @@ export async function getServiceCatalog(): Promise<ServiceCatalog> {
   return {
     services: r.services ?? [],
     categories: r.categories ?? [],
-    quickStarts: r.quickStarts ?? [],
     combos: r.combos ?? [],
     quoteRules: r.quoteRules ?? { maxDiscountPct: 10, vatPct: 18 },
   };

@@ -80,7 +80,9 @@ async function nextQuoteNo(date) {
 /* Lines from the request → stored lines. Catalog lines take name, text and
    price from the catalog — except lines the quote already had, which keep
    the price they were quoted at. Custom lines ("פיתוח בהתאמה אישית") carry
-   their own name and price. */
+   their own name and price. A package line also freezes the package's
+   feature list (for the document and the signing page); it is always
+   quantity 1, and a quote holds at most one package. */
 async function resolveLines(input, existingLines = []) {
   if (!Array.isArray(input)) throw new QuoteError("lines חייב להיות מערך");
   if (input.length > MAX_LINES) throw new QuoteError(`עד ${MAX_LINES} שורות בהצעה`);
@@ -111,15 +113,20 @@ async function resolveLines(input, existingLines = []) {
     if (!key || seen.has(key)) continue; // a service appears once; quantity covers the rest
     seen.add(key);
     const prev = kept.get(key);
-    if (prev) { out.push({ ...prev, qty }); continue; }
+    if (prev) { out.push({ ...prev, qty: prev.isPackage ? 1 : qty }); continue; }
     const svc = byKey.get(key);
     if (!svc || svc.active === false) throw new QuoteError(`השירות "${key}" לא נמצא במחירון`);
     out.push({
       key, custom: false, name: svc.name, description: svc.description || "",
       billing: svc.billing === "monthly" ? "monthly" : "setup", onDemand: !!svc.onDemand,
       price: Number(svc.price) || 0, qty, category: svc.category || "", role: svc.role || "addon",
+      ...(svc.isPackage ? {
+        isPackage: true, qty: 1,
+        features: (svc.features || []).map(f => ({ name: str(f?.name, 100), detail: str(f?.detail, 300) })),
+      } : {}),
     });
   }
+  if (out.filter(l => l.isPackage).length > 1) throw new QuoteError("אפשר לבחור חבילה אחת בהצעה");
   return out;
 }
 

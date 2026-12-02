@@ -1694,6 +1694,11 @@ a:where(:not(.btn):not(.tab):not([class*="nav"])):hover {
 .qb-tag.setup   { background: #DDF3F5; color: #0B6E78; }
 .qb-tag.order   { background: var(--purple-bg); color: var(--purple); }
 .qb-tag.core    { background: var(--blue); color: #fff; }
+.qb-tag.pkg     { background: #0C2347; color: #F2B63C; }
+.qb-tag.incl    { background: var(--bg-tint); color: var(--ink-2); border: 1px dashed var(--rule-strong); }
+.qb-row.pkg { border-color: var(--rule); margin-bottom: 6px; }
+.qb-row.pkg.active { border-color: var(--blue-line); }
+.qb-row.pkg.added { border-color: var(--blue); }
 .qb-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
 .qb-chip {
   flex: none; display: inline-flex; align-items: center; gap: 6px;

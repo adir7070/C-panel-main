@@ -12,11 +12,13 @@ import { EmptyState } from "../ui/EmptyState";
 import { Input, Textarea } from "../ui/Input";
 
 /**
- * QuoteBuilder — builds a quote in the Dashen format from the 64-service
- * price list. Right: the catalog with smart search, filters, category chips
- * and the kit's quick starts. Left: the quote — client, terms, the chosen
- * services (setup / monthly), "works well together" suggestions and live
- * totals. Keyboard: "/" search · ↑↓ move · Enter add/remove · Esc clear.
+ * QuoteBuilder — builds a quote in the Dashen format from the price list:
+ * the 2 monthly packages first, then the 64 services. Right: the catalog
+ * with smart search, filters and category chips. Left: the quote — client,
+ * terms, the chosen services (setup / monthly), "works well together"
+ * suggestions and live totals. A quote holds at most one package; services
+ * the chosen package already covers are marked "כלול בחבילה".
+ * Keyboard: "/" search · ↑↓ move · Enter add/remove · Esc clear.
  */
 
 interface LineState extends QuoteLine { uid: string }
@@ -30,6 +32,7 @@ function lineFromService(s: CatalogService): LineState {
   return {
     uid: uid(), key: s.key, custom: false, name: s.name, description: s.description,
     billing: s.billing, onDemand: s.onDemand, price: s.price, qty: 1, category: s.category, role: s.role,
+    ...(s.isPackage ? { isPackage: true, features: s.features ?? [] } : {}),
   };
 }
 
@@ -81,11 +84,22 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   const serviceByKey = useMemo(() => new Map(services.map(s => [s.key, s])), [services]);
   const lineByKey = useMemo(() => new Map(lines.filter(l => l.key).map(l => [l.key as string, l])), [lines]);
 
+  /* The services the chosen package already covers. */
+  const packageKey = lines.find(l => l.isPackage)?.key ?? null;
+  const includedKeys = useMemo(() => {
+    const pkg = packageKey ? serviceByKey.get(packageKey) : undefined;
+    return new Set((pkg?.includes ?? []).map(i => i.key));
+  }, [packageKey, serviceByKey]);
+
   /* ── line operations ── */
   const addService = useCallback((s: CatalogService) => {
-    setLines(ls => (ls.some(l => l.key === s.key) ? ls : [...ls, lineFromService(s)]));
+    if (lineByKey.has(s.key)) return;
+    const other = s.isPackage ? lines.find(l => l.isPackage) : undefined;
+    if (other) toast.ok(`החבילה הוחלפה: ${other.name} ← ${s.name}`);
+    else if (includedKeys.has(s.key)) toast.warn(`"${s.name}" כבר כלול בחבילה שבהצעה`);
+    setLines(ls => [...ls.filter(l => !(s.isPackage && l.isPackage)), lineFromService(s)]);
     touch();
-  }, [touch]);
+  }, [lineByKey, lines, includedKeys, toast, touch]);
   const removeKey = useCallback((key: string) => {
     setLines(ls => ls.filter(l => l.key !== key));
     touch();
@@ -106,13 +120,6 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   const addCustom = () => {
     setLines(ls => [...ls, { uid: uid(), key: null, custom: true, name: "", description: "", billing: "setup", price: 0, qty: 1, category: "custom" }]);
     touch();
-  };
-  const applyQuickStart = (keys: string[]) => {
-    const add = keys.map(k => serviceByKey.get(k)).filter((s): s is CatalogService => !!s && !lineByKey.has(s.key));
-    if (add.length === 0) { toast.warn("כל השירותים בתבנית כבר בהצעה"); return; }
-    setLines(ls => [...ls, ...add.map(lineFromService)]);
-    touch();
-    toast.ok(`נוספו ${add.length} שירותים`);
   };
 
   /* ── search + filters ── */
@@ -319,16 +326,6 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
                     );
                   })}
                 </div>
-                {!searching && catalog.quickStarts.length > 0 && (
-                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                    <span className="t-meta" style={{ fontSize: 12, fontWeight: 700 }}>התחלה מהירה:</span>
-                    {catalog.quickStarts.map(qs => (
-                      <button key={qs.key} type="button" className="qb-chip" title={qs.description} onClick={() => applyQuickStart(qs.services)}>
-                        + {qs.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
 
               <div className="qb-list">
@@ -345,6 +342,7 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
                       s={h.service}
                       terms={terms}
                       added={lineByKey.has(h.service.key)}
+                      included={includedKeys.has(h.service.key)}
                       active={i === active}
                       showCategory
                       rowRef={el => { if (el) rowRefs.current.set(h.service.key, el); else rowRefs.current.delete(h.service.key); }}
@@ -358,7 +356,7 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
                     return (
                       <div key={c.key}>
                         <div className="qb-group-h">
-                          <span style={{ display: "inline-flex", width: 20, height: 20, borderRadius: 99, background: "#0C2347", color: "#fff", fontSize: 11, alignItems: "center", justifyContent: "center" }}>{c.order}</span>
+                          {c.order > 0 && <span style={{ display: "inline-flex", width: 20, height: 20, borderRadius: 99, background: "#0C2347", color: "#fff", fontSize: 11, alignItems: "center", justifyContent: "center" }}>{c.order}</span>}
                           {c.name}
                           <span className="t-meta" style={{ fontWeight: 600 }}>· {rows.length}</span>
                         </div>
@@ -370,6 +368,7 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
                               s={h.service}
                               terms={[]}
                               added={lineByKey.has(h.service.key)}
+                              included={includedKeys.has(h.service.key)}
                               active={i === active}
                               rowRef={el => { if (el) rowRefs.current.set(h.service.key, el); else rowRefs.current.delete(h.service.key); }}
                               onToggle={() => { setActive(i); toggleService(h.service); }}
@@ -504,10 +503,12 @@ function BillingTag({ billing, onDemand }: { billing: ServiceBilling; onDemand?:
   return billing === "monthly" ? <span className="qb-tag monthly">חודשי</span> : <span className="qb-tag setup">הקמה</span>;
 }
 
-function ServiceRow({ s, terms, added, active, showCategory, rowRef, onToggle }: {
+function ServiceRow({ s, terms, added, included, active, showCategory, rowRef, onToggle }: {
   s: CatalogService;
   terms: string[];
   added: boolean;
+  /** Covered by the package already in the quote. */
+  included?: boolean;
   active: boolean;
   showCategory?: boolean;
   rowRef: (el: HTMLDivElement | null) => void;
@@ -519,23 +520,42 @@ function ServiceRow({ s, terms, added, active, showCategory, rowRef, onToggle }:
       role="button"
       tabIndex={-1}
       aria-pressed={added}
-      className={`qb-row${added ? " added" : ""}${active ? " active" : ""}`}
+      className={`qb-row${added ? " added" : ""}${active ? " active" : ""}${s.isPackage ? " pkg" : ""}`}
       onClick={onToggle}
     >
       <span className="qb-check" aria-hidden="true">{added ? "✓" : "+"}</span>
       <div style={{ minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span className="qb-name"><Highlight text={s.name} terms={terms} /></span>
-          {s.role === "core" && <span className="qb-tag core">מרכזי</span>}
+          {s.isPackage
+            ? <span className="qb-tag pkg">חבילה</span>
+            : s.role === "core" && <span className="qb-tag core">מרכזי</span>}
           <BillingTag billing={s.billing} onDemand={s.onDemand} />
+          {included && <span className="qb-tag incl">כלול בחבילה</span>}
           {showCategory && <span className="t-meta" style={{ fontSize: 11 }}>{s.categoryName}</span>}
         </div>
         <div className="qb-desc"><Highlight text={s.description} terms={terms} /></div>
+        {s.isPackage && <PackageValue s={s} />}
       </div>
       <div className="qb-price">
         {formatIls(s.price)}
         <small>{s.billing === "monthly" ? "לחודש" : s.onDemand ? "להזמנה" : "חד-פעמי"}</small>
       </div>
+    </div>
+  );
+}
+
+/* "What the package's services cost bought separately" — the server's
+   separateValue (monthly services only, today's prices). */
+function PackageValue({ s }: { s: CatalogService }) {
+  const value = s.separateValue ?? 0;
+  const features = s.features?.length ?? 0;
+  return (
+    <div className="qb-desc" style={{ marginTop: 4 }}>
+      {features > 0 && <>{features} רכיבים · </>}
+      {value > s.price
+        ? <>השירותים החודשיים בנפרד: <b>{formatIls(value)}</b> לחודש · חיסכון {Math.round((1 - s.price / value) * 100)}%</>
+        : "מחיר חודשי קבוע"}
     </div>
   );
 }
@@ -569,10 +589,10 @@ function LineRow({ l, onQty, onRemove, onPatch }: {
   return (
     <div className="qb-line">
       <div style={{ minWidth: 0 }}>
-        <div className="nm">{l.name}</div>
-        <div className="sub">{formatIls(l.price)}{l.billing === "monthly" ? " לחודש" : ""}{l.onDemand ? " · לפי הזמנה" : ""}</div>
+        <div className="nm">{l.name}{l.isPackage && <span className="qb-tag pkg" style={{ marginInlineStart: 6 }}>חבילה</span>}</div>
+        <div className="sub">{formatIls(l.price)}{l.billing === "monthly" ? " לחודש" : ""}{l.onDemand ? " · לפי הזמנה" : ""}{l.isPackage && l.features?.length ? ` · ${l.features.length} רכיבים` : ""}</div>
       </div>
-      <Qty value={l.qty} onChange={onQty} />
+      {l.isPackage ? <span /> : <Qty value={l.qty} onChange={onQty} />}
       <span className="tot">{formatIls(l.price * l.qty)}</span>
       <button type="button" className="qb-x" onClick={onRemove} aria-label={`הסר ${l.name}`}>×</button>
     </div>
