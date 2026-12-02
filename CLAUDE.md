@@ -148,8 +148,8 @@ GitHub integration from `main` of adir7070/C-panel-main (no GitHub Actions).
 
 ### Price list & quotes (הצעות מחיר)
 - **Catalog = 2 monthly packages + the 64 services of the Dashen sales
-  kit**, in 10 categories. The single source is
-  `backend/services/service-catalog.data.js`, which also holds the kit's
+  kit + 2 website services added later**, in 10 categories. The single
+  source is `backend/services/service-catalog.data.js`, which also holds the kit's
   "works well together" combos (the kit's quick starts were removed
   2026-12-02 at the user's request: the packages are the only packages).
   Services are stored in `cpanel_products` as `kind: "service"`. Boot
@@ -169,10 +169,15 @@ GitHub integration from `main` of adir7070/C-panel-main (no GitHub Actions).
   - A package is one monthly line, qty 1, at most one per quote. A signed
     quote's subscription keeps charging after the commitment until an admin
     stops it, but only with `QUOTE_MONTHLY_BILLING=on`.
-- **Price raises** run once per DB on boot: `PRICE_RAISES` in the data file,
-  `$max` to the data-file price (never lowers), marker in `migrations`.
-  `prices-2026-12-02-packages` raised the 6 monthly services the packages
-  are made of by ~14.8%.
+- **Catalog updates** for existing DBs run once per DB on boot:
+  `CATALOG_UPDATES` in the data file (`raise` = `$max` to the data-file
+  price, never lowers · `refresh` = name/description/keywords from the data
+  file · `reorder` = sortOrder from the data file), marker in `migrations`.
+  - `prices-2026-12-02-packages` raised the 6 monthly services the packages
+    are made of by ~14.8%.
+  - `catalog-2026-12-02-websites`: "אתר אינטרנט" = 10 pages for 4,000;
+    new "אתר תדמית" (3 pages, 3,000) and "אתר חנות (WooCommerce)" (up to
+    200 products, 12,000).
 - The old Iconiq products (`item` / `prebuilt` / `social` / `coins`) were
   deleted at the user's request on 2026-11-22 and are no longer seeded.
   `refreshSocialDefaults` is gone. Wiping them from a DB is a one-off:

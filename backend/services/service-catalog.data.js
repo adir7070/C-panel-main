@@ -1,6 +1,7 @@
 /* Dashen Media Tech price list — the 2 monthly packages (PACKAGES, below)
    and the 64 services of the sales kit ("ערכת הכשרה למכירות", 12.11.2026,
-   chapter 02), in kit order. Prices raised 2026-12-02 (PRICE_RAISES).
+   chapter 02), in kit order, plus later additions. Catalog changes that
+   must reach an existing database go in CATALOG_UPDATES (below).
 
    Seeded into cpanel_products as kind "service" by
    cpanel-products.service.seedDefaults() (insert-if-missing by key, so a
@@ -34,7 +35,9 @@ const S = (category, key, name, description, role, billing, price, keywords = ""
 
 const SERVICES = [
   // 1 · אתר ונוכחות דיגיטלית
-  S("web", "website", "אתר אינטרנט", "אתר תדמית מותאם לנייד, כולל דומיין, אחסון ועיצוב", "core", "setup", 3000, "website אתר תדמית wordpress elementor דומיין אחסון"),
+  S("web", "website_basic", "אתר תדמית", "3 דפים: דף בית, אודות וצור קשר. מותאם לנייד, כולל דומיין, אחסון ועיצוב", "core", "setup", 3000, "website אתר תדמית קטן בסיסי 3 דפים wordpress elementor דומיין אחסון"),
+  S("web", "website", "אתר אינטרנט", "10 דפים לפי בחירת הלקוח, למשל דף בית, אודות, צור קשר, גלריה, העבודות שלי, תקנון אתר ומדיניות פרטיות. מותאם לנייד, כולל דומיין, אחסון ועיצוב", "core", "setup", 4000, "website אתר תדמית 10 דפים גלריה תקנון wordpress elementor דומיין אחסון"),
+  S("web", "website_store", "אתר חנות (WooCommerce)", "חנות אונליין עד 200 מוצרים. מותאם לנייד, כולל דומיין, אחסון ועיצוב", "core", "setup", 12000, "woocommerce ווקומרס וו קומרס חנות אונליין איקומרס ecommerce eshop store shop מוצרים מסחר wordpress דומיין אחסון"),
   S("web", "landing_page", "דף נחיתה", "עמוד אחד ממוקד להמרה, לקמפיין או לשירות מסוים", "core", "setup", 1080, "landing page lp עמוד נחיתה"),
   S("web", "google_business", "הקמת Google Business Profile", "פרופיל עסק בגוגל ובמפות: שעות, תמונות, ביקורות", "addon", "setup", 300, "google business profile גוגל מפות maps ביקורות gmb"),
   S("web", "seo_blog", "SEO לאתר + בלוג / מאמרים", "קידום אורגני שוטף ומאמרים שמביאים תנועה מגוגל", "addon", "monthly", 350, "seo קידום אורגני בלוג מאמרים גוגל"),
@@ -213,15 +216,21 @@ const PACKAGES = [
   },
 ];
 
-/* One-off price raises, applied once per database on boot
-   (cpanel-products.service.applyPriceRaises, marker in `migrations`). Each
-   key is raised to its price in SERVICES above and never lowered.
-     2026-12-02: +14.8% on the monthly services the packages are made of,
-     the smallest single raise that puts both packages' separate value at
-     ≥130% of the package price (2,500 → 3,520 · 5,000 → 6,530). */
-const PRICE_RAISES = [
+/* One-off catalog updates for databases seeded before a change (boot
+   seeding only inserts missing keys). Each runs once per database on boot
+   (cpanel-products.service.applyCatalogUpdates, marker in `migrations`):
+     raise:   price → its price in SERVICES above, never lowered ($max)
+     refresh: name, description, keywords → as in SERVICES above
+     reorder: every service's sortOrder → its position in this file */
+const CATALOG_UPDATES = [
+  /* +14.8% on the monthly services the packages are made of, the smallest
+     single raise that puts both packages' separate value at ≥130% of the
+     package price (2,500 → 3,520 · 5,000 → 6,530). */
   { id: "prices-2026-12-02-packages",
-    keys: ["meta_campaigns", "post_design", "seo_blog", "campaign_optimization", "tiktok_ads", "audiences"] },
+    raise: ["meta_campaigns", "post_design", "seo_blog", "campaign_optimization", "tiktok_ads", "audiences"] },
+  /* The website becomes 10 pages for 4,000; the 3-page אתר תדמית (3,000) and
+     the WooCommerce store (12,000) are added around it (user, 2026-12-02). */
+  { id: "catalog-2026-12-02-websites", raise: ["website"], refresh: ["website"], reorder: true },
 ];
 
 /* "שילובים שעובדים יחד" (chapter 01) — the builder suggests the missing
@@ -235,4 +244,4 @@ const COMBOS = [
   { services: ["crm", "whatsapp_ai_bot", "quotes_system"], solves: "הליד מסונן, נרשם ומקבל הצעה בלי עבודה ידנית" },
 ];
 
-module.exports = { CATEGORIES, SERVICES, PACKAGES, PACKAGE_MIN_MARKUP, PRICE_RAISES, COMBOS };
+module.exports = { CATEGORIES, SERVICES, PACKAGES, PACKAGE_MIN_MARKUP, CATALOG_UPDATES, COMBOS };

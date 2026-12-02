@@ -26,7 +26,7 @@ const col = () => getDB().collection(COL);
 
 /* ── Defaults — the sales-kit services, inserted when missing ───────── */
 
-const { CATEGORIES, SERVICES, PACKAGES, PACKAGE_MIN_MARKUP, PRICE_RAISES } = require("./service-catalog.data");
+const { CATEGORIES, SERVICES, PACKAGES, PACKAGE_MIN_MARKUP, CATALOG_UPDATES } = require("./service-catalog.data");
 const CATEGORY_BY_KEY = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
 
 const DEFAULT_SERVICES = [...PACKAGES, ...SERVICES].map((svc, i) => ({
@@ -92,20 +92,20 @@ async function seedDefaults() {
     }
     console.log(`[cpanel-products] seeded ${toInsert.length} default products`);
   }
-  await applyPriceRaises();
+  await applyCatalogUpdates();
   await checkPackageMarkup();
 }
 
-/* PRICE_RAISES (service-catalog.data.js): each one runs once per database.
-   $max only ever raises, so a price already higher in the DB is kept, and
-   re-running after a crash half-way is harmless; the marker is written
-   last. */
-async function applyPriceRaises() {
+/* CATALOG_UPDATES (service-catalog.data.js): each one runs once per
+   database. Every step is idempotent ($max only ever raises, so a price
+   already higher in the DB is kept), so re-running after a crash half-way
+   is harmless; the marker is written last. */
+async function applyCatalogUpdates() {
   const migrations = getDB().collection("migrations");
-  for (const raise of PRICE_RAISES) {
-    if (await migrations.findOne({ _id: raise.id })) continue;
+  for (const upd of CATALOG_UPDATES) {
+    if (await migrations.findOne({ _id: upd.id })) continue;
     const changes = [];
-    for (const key of raise.keys) {
+    for (const key of upd.raise || []) {
       const target = DEFAULT_BY_KEY.get(key)?.price;
       if (!Number.isFinite(target)) continue;
       const doc = await col().findOne({ key, kind: "service" }, { projection: { price: 1 } });
@@ -115,12 +115,27 @@ async function applyPriceRaises() {
       }
       changes.push({ key, before: doc.price, after: Math.max(Number(doc.price) || 0, target) });
     }
+    for (const key of upd.refresh || []) {
+      const def = DEFAULT_BY_KEY.get(key);
+      if (!def) continue;
+      const r = await col().updateOne(
+        { key, kind: "service" },
+        { $set: { name: def.name, description: def.description, keywords: def.keywords, updatedAt: new Date() } },
+      );
+      if (r.matchedCount) changes.push({ key, refreshed: true });
+    }
+    if (upd.reorder) {
+      await col().bulkWrite(DEFAULT_SERVICES.map(d => ({
+        updateOne: { filter: { key: d.key, kind: "service" }, update: { $set: { sortOrder: d.sortOrder } } },
+      })), { ordered: false });
+      changes.push({ reordered: DEFAULT_SERVICES.length });
+    }
     await migrations.updateOne(
-      { _id: raise.id },
+      { _id: upd.id },
       { $setOnInsert: { appliedAt: new Date(), changes } },
       { upsert: true },
     );
-    console.log(`[cpanel-products] ${raise.id}: ${changes.map(c => `${c.key} ${c.before}→${c.after}`).join(", ")}`);
+    console.log(`[cpanel-products] ${upd.id}: ${changes.map(c => (c.reordered ? `reordered ${c.reordered}` : c.refreshed ? `${c.key} text` : `${c.key} ${c.before}→${c.after}`)).join(", ")}`);
   }
 }
 
