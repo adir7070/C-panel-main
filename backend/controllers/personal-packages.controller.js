@@ -303,6 +303,9 @@ exports.remove = async (req, res) => {
     if (existing.kind === "quote" && existing.signed) {
       return res.status(409).json({ error: "quote_signed", message: "הצעה חתומה אינה ניתנת למחיקה" });
     }
+    if (existing.kind === "quote" && existing.fixedPrice && req.agent?.role !== "admin") {
+      return res.status(403).json({ error: "admins_only", message: "רק אדמין יכול למחוק הצעה במחיר כולל" });
+    }
 
     await COL().updateOne(
       { _id: new ObjectId(id) },

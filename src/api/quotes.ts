@@ -80,6 +80,25 @@ export interface QuoteTotals {
   commitMonths: number;
   commitNet: number;
   commitTotal: number;
+  /** Set on a fixed-price quote. */
+  fixed?: boolean;
+  prepaidMonths?: number;
+}
+
+/** "מחיר כולל" — set by an admin instead of the line prices (which every
+ *  client-facing screen then shows as "כלול"). Amounts in whole ₪, as typed. */
+export interface QuoteFixedPrice {
+  /** Paid at signing. */
+  atSigning: number;
+  /** Per month (0 when the quote has no monthly lines). */
+  monthly: number;
+  vatIncluded: boolean;
+  /** Months of the monthly services the signing payment covers; the card is
+   *  charged from the month after them. 0 = month 1 is paid at signing. */
+  prepaidMonths: number;
+  /** Going on after the prepaid months depends on this; then the card is not
+   *  charged again until an admin confirms it was met. "" = no condition. */
+  condition: string;
 }
 
 export interface Quote {
@@ -99,6 +118,7 @@ export interface Quote {
   quoteDate: string;
   notes: string;
   totals: QuoteTotals;
+  fixedPrice?: QuoteFixedPrice | null;
   purchased: boolean;
   /** Signing link (/sign/<signToken>) — created the first time it's copied. */
   signToken?: string;
@@ -130,7 +150,7 @@ export interface QuotePayment {
   via?: string;
 }
 
-export type BillingStatus = "active" | "past_due" | "needs_card" | "stopped";
+export type BillingStatus = "active" | "past_due" | "needs_card" | "stopped" | "awaiting_approval";
 
 export interface QuoteBilling {
   status: BillingStatus;
@@ -148,6 +168,15 @@ export interface QuoteBilling {
   startedAt: string | null;
   stoppedAt: string | null;
   stoppedByName: string | null;
+  /** Months the signing payment covered (fixed price), 0 otherwise. */
+  prepaidMonths: number;
+  /** The condition for going on after the prepaid months (fixed price). */
+  condition: string | null;
+  conditionApprovedAt: string | null;
+  conditionApprovedByName: string | null;
+  conditionDeclinedAt: string | null;
+  /** Awaiting approval, and the prepaid months are over. */
+  periodEnded: boolean;
   duplicateCharges: number;
   /** false = the server runs the monthly sweep in dry-run (QUOTE_MONTHLY_BILLING off). */
   live: boolean;
@@ -158,6 +187,9 @@ export interface BillingAlert extends QuoteBilling {
   phone: string;
   quoteNo: string;
   clientName: string;
+  /** failure: a charge needs fixing · decision: the prepaid months of a
+   *  conditional quote end soon — did the condition hold? (admins only) */
+  kind: "failure" | "decision";
 }
 
 /** A failed monthly charge that the client can fix with a new card. */
@@ -187,6 +219,8 @@ export interface QuoteInput {
   validDays: number;
   quoteDate: string;
   notes: string;
+  /** Admins only; null removes it. */
+  fixedPrice?: QuoteFixedPrice | null;
 }
 
 export async function getServiceCatalog(): Promise<ServiceCatalog> {
@@ -241,8 +275,9 @@ export function confirmQuotePayment(phone: string, id: string) {
   return req<{ status: "paid" | "suspended" | "pending" | "mismatch" | "unknown"; already?: boolean }>(`${quotePath(phone, id)}/confirm-payment`, { method: "POST" });
 }
 
-/** Admins only. */
-export function setQuoteBilling(phone: string, id: string, action: "stop" | "resume") {
+/** Admins only. "approve" = the condition of a fixed-price quote was met:
+ *  start charging the saved card. "stop" on one that waits = it was not. */
+export function setQuoteBilling(phone: string, id: string, action: "stop" | "resume" | "approve") {
   return req<QuoteBilling>(`${quotePath(phone, id)}/billing`, { method: "POST", body: JSON.stringify({ action }) });
 }
 
@@ -281,11 +316,37 @@ export async function openQuoteDocument(phone: string, id: string, { signed = fa
   }
 }
 
+/* Same arithmetic as backend vatSplit(). */
+function vatSplit(amount: number, vatPct: number, vatIncluded: boolean) {
+  const a = Math.round(Number(amount) || 0);
+  if (vatIncluded) {
+    const net = Math.round(a * 100 / (100 + vatPct));
+    return { net, vat: a - net, total: a };
+  }
+  const vat = Math.round(a * vatPct / 100);
+  return { net: a, vat, total: a + vat };
+}
+
 /* Same arithmetic as backend computeTotals(). */
 export function computeQuoteTotals(
   lines: Pick<QuoteLine, "billing" | "price" | "qty">[],
-  { discountPct = 0, vatPct = 18, commitMonths = 3, maxDiscountPct = 10 } = {},
+  { discountPct = 0, vatPct = 18, commitMonths = 3, maxDiscountPct = 10, fixed = null as QuoteFixedPrice | null } = {},
 ): QuoteTotals {
+  if (fixed) {
+    const block = (amount: number, monthly: boolean): QuoteBlock => {
+      const v = vatSplit(amount, vatPct, fixed.vatIncluded);
+      return { count: lines.filter(l => (l.billing === "monthly") === monthly).length, sub: v.net, disc: 0, net: v.net, vat: v.vat, total: v.total };
+    };
+    const setup = block(fixed.atSigning, false);
+    const monthly = block(fixed.monthly, true);
+    const billed = Math.max(0, commitMonths - (fixed.prepaidMonths || 0));
+    return {
+      discountPct: 0, vatPct, setup, monthly, commitMonths,
+      commitNet: setup.net + billed * monthly.net,
+      commitTotal: setup.total + billed * monthly.total,
+      fixed: true, prepaidMonths: fixed.prepaidMonths || 0,
+    };
+  }
   const pct = Math.min(maxDiscountPct, Math.max(0, Number(discountPct) || 0));
   const block = (monthly: boolean): QuoteBlock => {
     const its = lines.filter(l => (l.billing === "monthly") === monthly);
@@ -302,6 +363,30 @@ export function computeQuoteTotals(
     commitNet: setup.net + commitMonths * monthly.net,
     commitTotal: setup.total + commitMonths * monthly.total,
   };
+}
+
+/** When the client pays what — mirrors backend quote.service paymentSchedule(). */
+export function quoteSchedule(quote: Pick<Quote, "totals" | "fixedPrice">) {
+  const T = quote.totals;
+  const f = quote.fixedPrice ?? null;
+  const monthly = T.monthly.count > 0 && T.monthly.total > 0;
+  const prepaidMonths = monthly && f ? f.prepaidMonths || 0 : 0;
+  const month1AtSigning = monthly && prepaidMonths === 0;
+  return {
+    fixed: !!f,
+    monthly,
+    prepaidMonths,
+    month1AtSigning,
+    conditional: prepaidMonths > 0 && !!f?.condition,
+    condition: prepaidMonths > 0 ? f?.condition || "" : "",
+    firstTotal: T.setup.total + (month1AtSigning ? T.monthly.total : 0),
+    firstBilledMonth: prepaidMonths > 0 ? prepaidMonths + 1 : 2,
+  };
+}
+
+/** "החודש הראשון" / "החודשיים הראשונים" / "3 החודשים הראשונים" */
+export function firstMonthsLabel(n: number): string {
+  return n === 1 ? "החודש הראשון" : n === 2 ? "החודשיים הראשונים" : `${n} החודשים הראשונים`;
 }
 
 export function formatIls(n: number): string {

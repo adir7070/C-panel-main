@@ -8,8 +8,9 @@
    Panel (login + requireClientAccess):
      POST /api/cpanel/clients/:phone/quotes/:id/pay              → { url }
      POST /api/cpanel/clients/:phone/quotes/:id/confirm-payment  → { status }
-     POST /api/cpanel/clients/:phone/quotes/:id/billing          { action: stop|resume }, admins only
-     GET  /api/cpanel/billing/alerts                             failed monthly charges */
+     POST /api/cpanel/clients/:phone/quotes/:id/billing          { action: stop|resume|approve }, admins only
+                                                                 (approve = a fixed-price quote's condition was met)
+     GET  /api/cpanel/billing/alerts                             failed monthly charges + (admins) conditions to decide */
 
 const { ObjectId } = require("mongodb");
 const { getDB } = require("../config/db");
@@ -85,7 +86,7 @@ exports.confirmPayment = async (req, res) => {
 
 exports.billing = async (req, res) => {
   try {
-    if (req.agent?.role !== "admin") return res.status(403).json({ error: "admins_only", message: "רק מנהל מערכת יכול לעצור או לחדש חיוב חודשי" });
+    if (req.agent?.role !== "admin") return res.status(403).json({ error: "admins_only", message: "רק מנהל מערכת יכול לעצור, לחדש או לאשר חיוב חודשי" });
     const q = await loadQuote(req, res);
     if (!q) return;
     res.json(await payments.setBilling(q, String(req.body?.action || ""), req.agent));

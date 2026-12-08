@@ -8,6 +8,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { paymentSchedule } = require("./quote.service");
 
 const COMPANY = {
   legal: "דשן מדיה טק",
@@ -53,6 +54,40 @@ const PACKAGE_CSS = ".card.pkg{margin:12px 0;break-inside:auto} .card.pkg h4{fon
   ".feat{list-style:none;display:grid;grid-template-columns:1fr 1fr;column-gap:22px;margin-top:10px}\n" +
   ".feat li{display:flex;gap:10px;padding:6px 0;border-top:1px solid #D9E2E8;font-size:13px;break-inside:avoid} .feat b{flex:none;width:140px;color:#0C2347} .feat span{color:#54627A}";
 
+/* A fixed-price quote ("מחיר כולל"): one price for everything, so every
+   line says "כלול" and the price boxes show the fixed amounts. */
+const FIXED_CSS = ".cond{background:#FFF8E6;border:1px solid #F2D58A;border-radius:12px;padding:14px 18px;margin-top:18px;break-inside:avoid}\n" +
+  ".cond h4{font-size:15px;color:#0C2347;margin-bottom:4px} .cond p{font-size:13.5px;color:#3B4A63;margin:0} .cond p.n{font-size:12.5px;color:#54627A;margin-top:6px}";
+const INCL = "כלול";
+/* "החודש הראשון" / "החודשיים הראשונים" / "3 החודשים הראשונים" */
+const firstMonths = n => (n === 1 ? "החודש הראשון" : n === 2 ? "החודשיים הראשונים" : `${n} החודשים הראשונים`);
+/* what the signing payment covers / when the monthly payment starts */
+function atSigningWhat(S, L) {
+  if (S.prepaidMonths) return `${L.s.length ? "הקמה + " : ""}${firstMonths(S.prepaidMonths)} של השירותים החודשיים`;
+  return S.month1AtSigning ? "שירותי ההקמה, 100% במועד החתימה" : "100% במועד חתימת ההסכם";
+}
+/* "הלקוח מאשר …" / "אני מאשר/ת …": the payments the client agrees to (the
+   document's signature page and the signing page's checkbox). HTML. */
+function paymentConsent(q) {
+  const T = q.totals;
+  const S = paymentSchedule(q);
+  const hasMonthlyLines = (q.lines || []).some(l => l.billing === "monthly");
+  const card = "בחיוב של אותו כרטיס אשראי";
+  if (S.prepaidMonths) {
+    return `תשלום של <b>${fm(T.setup.total)}</b> (כולל מע"מ) במועד החתימה, המכסה את ${firstMonths(S.prepaidMonths)}` +
+      (S.conditional
+        ? `, ואם ההתקשרות תימשך לפי התנאי להמשך, תשלום חודשי של <b>${fm(T.monthly.total)}</b> (כולל מע"מ) החל מהחודש ה-${S.firstBilledMonth}, ${card}`
+        : `, ותשלום חודשי של <b>${fm(T.monthly.total)}</b> (כולל מע"מ) החל מהחודש ה-${S.firstBilledMonth}, ${card}`);
+  }
+  return `תשלום של <b>${fm(T.setup.total)}</b> (כולל מע"מ) ${S.fixed ? "" : "עבור שירותי ההקמה "}במועד החתימה` +
+    (hasMonthlyLines ? `, ותשלום חודשי של <b>${fm(T.monthly.total)}</b> (כולל מע"מ) למשך ${esc(q.commitMonths)} חודשים לפחות` : "");
+}
+function monthlyWhen(q, S) {
+  if (S.conditional) return `מהחודש ה-${S.firstBilledMonth}, אם ההתקשרות תימשך לפי התנאי להמשך`;
+  if (S.prepaidMonths) return `מהחודש ה-${S.firstBilledMonth} · התחייבות ${esc(q.commitMonths)} חודשים`;
+  return `למשך ${esc(q.commitMonths)} חודשים לפחות`;
+}
+
 function stripe() {
   return '<div class="stripe">' + ["#F2603D", "#F7A832", "#F9DF3A", "#36C77F", "#2F84CF"].map(c => `<i style="background:${c}"></i>`).join("") + "</div>";
 }
@@ -62,15 +97,25 @@ function split(q) {
   return { s: lines.filter(l => l.billing !== "monthly"), m: lines.filter(l => l.billing === "monthly") };
 }
 
-function cover(q, T, L) {
+function cover(q, T, L, S) {
   const C = q.client || {};
+  const billed = Math.max(0, q.commitMonths - S.prepaidMonths);
+  const heroSigning = S.fixed
+    ? `<div><small>לתשלום בחתימה</small><div class="big y">${fm(T.setup.total)}</div><div class="n">כולל מע"מ · ${atSigningWhat(S, L)}</div></div>`
+    : `<div><small>לתשלום בחתימה (הקמה)</small><div class="big y">${fm(T.setup.total)}</div><div class="n">כולל מע"מ ${esc(T.vatPct)}%</div></div>`;
+  const heroMonthly = `<div><small>תשלום חודשי</small><div class="big">${fm(T.monthly.total)}</div><div class="n">כולל מע"מ · ${S.fixed ? monthlyWhen(q, S) : `למשך ${esc(q.commitMonths)} חודשים לפחות`}</div></div>`;
+  const heroCommit = `<div><small>סה"כ לתקופת ההתחייבות</small><div class="big">${fm(T.commitTotal)}</div><div class="n">${
+    S.prepaidMonths ? (billed ? `בחתימה + ${billed} תשלומים חודשיים` : `תשלום אחד בחתימה · ${esc(q.commitMonths)} חודשים`) : `הקמה + ${esc(q.commitMonths)} תשלומים חודשיים`}</div></div>`;
+  const subLine = S.conditional
+    ? `${firstMonths(S.prepaidMonths)} כלולים בתשלום בחתימה`
+    : `התחייבות ${esc(q.commitMonths)} חודשים`;
   return `<section class="page cover">${stripe()}<div class="top">${logo() ? `<img class="logo" src="${logo()}" alt="דשן מדיה טק">` : "<b>DESHEN</b>"}<div class="qn">הצעה מס׳<b>${esc(q.quoteNo)}</b>${dfmt(q.quoteDate)}</div></div>
  <div class="mid"><div class="eyebrow" style="font-size:15px">הצעת מחיר והסכם התקשרות</div><h1>צמיחה שמתחילה <span>במספרים</span></h1>
  <div class="for">הוכן עבור: ${C.name ? esc(C.name) : '<span class="blank" style="min-width:260px"></span>'}</div>
- <div class="sub">${L.s.length} שירותי הקמה · ${L.m.length} שירותים חודשיים · התחייבות ${esc(q.commitMonths)} חודשים</div>
- <div class="hero"><div><small>לתשלום בחתימה (הקמה)</small><div class="big y">${fm(T.setup.total)}</div><div class="n">כולל מע"מ ${esc(T.vatPct)}%</div></div>
- <div><small>תשלום חודשי</small><div class="big">${fm(T.monthly.total)}</div><div class="n">כולל מע"מ · למשך ${esc(q.commitMonths)} חודשים לפחות</div></div>
- <div><small>סה"כ לתקופת ההתחייבות</small><div class="big">${fm(T.commitTotal)}</div><div class="n">הקמה + ${esc(q.commitMonths)} תשלומים חודשיים</div></div></div></div>
+ <div class="sub">${L.s.length} שירותי הקמה · ${L.m.length} שירותים חודשיים · ${subLine}</div>
+ <div class="hero">${heroSigning}
+ ${heroMonthly}
+ ${heroCommit}</div></div>
  <div class="meta"><div><small>לכבוד</small><b>${val(C.name)}</b>${C.contact ? `<div style="font-size:12.5px;color:#54627A">${esc(C.contact)}${C.role ? ", " + esc(C.role) : ""}</div>` : ""}</div>
  <div><small>מאת</small><b>${esc(COMPANY.legal)}</b><div style="font-size:12.5px;color:#54627A">${esc(COMPANY.signer)}, ${esc(COMPANY.role)}</div></div>
  <div><small>תוקף ההצעה</small><b>עד ${dfmt(addDays(q.quoteDate, q.validDays))}</b><div style="font-size:12.5px;color:#54627A">${esc(q.validDays)} יום מיום ההצעה</div></div>
@@ -95,20 +140,51 @@ function included(L) {
   return `<section class="page"><div class="eyebrow">01 · מי אנחנו ומה כלול</div><h2>דשן מדיה טק</h2>${ABOUT_HTML}<h3>מה כלול בהצעה</h3>${h || '<p class="lead">עדיין לא נבחרו שירותים.</p>'}</section>`;
 }
 
-function table(lines, monthly) {
+function table(lines, monthly, fixed) {
+  if (fixed) {
+    return `<table><thead><tr><th>שירות</th><th class="c">כמות</th><th class="pr">מחיר</th></tr></thead><tbody>` +
+      lines.map(l => `<tr><td class="nm"><b>${esc(l.name)}</b><small>${esc(l.description)}</small></td><td class="c">${l.qty}</td><td class="pr t">${INCL}</td></tr>`).join("") +
+      "</tbody></table>";
+  }
   return `<table><thead><tr><th>שירות</th><th class="c">כמות</th><th class="pr">מחיר יחידה</th><th class="pr">סה"כ${monthly ? " לחודש" : ""}</th></tr></thead><tbody>` +
     lines.map(l => `<tr><td class="nm"><b>${esc(l.name)}</b><small>${esc(l.description)}</small></td><td class="c">${l.qty}</td><td class="pr">${fm(l.price)}</td><td class="pr t">${fm(l.price * l.qty)}</td></tr>`).join("") +
     "</tbody></table>";
 }
 
-function sumBox(b, T, label, sub) {
-  return `<div class="sum"><div class="r"><span>סכום ביניים</span><span>${fm(b.sub)}</span></div>` +
+function sumBox(b, T, label, sub, fixed = false) {
+  return `<div class="sum">${fixed ? "" : `<div class="r"><span>סכום ביניים</span><span>${fm(b.sub)}</span></div>`}` +
     (T.discountPct ? `<div class="r d"><span>הנחה ${esc(T.discountPct)}%</span><span>-${fm(b.disc)}</span></div>` : "") +
     `<div class="r"><span>לפני מע"מ</span><span>${fm(b.net)}</span></div><div class="r"><span>מע"מ ${esc(T.vatPct)}%</span><span>${fm(b.vat)}</span></div>` +
     `<div class="r k"><span>${label}<small>${sub}</small></span><span>${fm(b.total)}</span></div></div>`;
 }
 
-function billing(q, T, L) {
+/* The fixed-price annex: the services with "כלול", then the price —
+   what is paid at signing and per month — and the condition for going on. */
+function billingFixed(q, T, L, S) {
+  let h = "";
+  if (L.s.length) h += `<div class="blockhd"><span class="badge">א</span><h4>שירותי הקמה</h4><span class="pill p-s">חד-פעמי</span></div>` + table(L.s, false, true);
+  if (L.m.length) h += `<div class="blockhd"><span class="badge">${L.s.length ? "ב" : "א"}</span><h4>שירותים חודשיים</h4><span class="pill p-m">חודשי</span></div>` + table(L.m, true, true);
+  h += `<div class="blockhd"><span class="badge">₪</span><h4>המחיר</h4><span class="pill p-s">מחיר כולל</span></div>`;
+  if (T.setup.total > 0) h += sumBox(T.setup, T, "לתשלום בחתימה", atSigningWhat(S, L), true);
+  if (S.monthly) h += sumBox(T.monthly, T, "תשלום חודשי", monthlyWhen(q, S), true);
+  if (S.monthly) {
+    const billed = Math.max(0, q.commitMonths - S.prepaidMonths);
+    h += `<div class="commit"><div><small>בחתימה (כולל מע"מ)</small><b>${fm(T.setup.total)}</b></div>` +
+      (billed
+        ? `<div><small>${billed} חודשים × ${fm(T.monthly.total)}</small><b>${fm(T.monthly.total * billed)}</b></div>`
+        : `<div><small>אחר כך, לחודש (כולל מע"מ)</small><b>${fm(T.monthly.total)}</b></div>`) +
+      `<div class="t"><small>סה"כ לתקופת ההתחייבות (כולל מע"מ)</small><b>${fm(T.commitTotal)}</b></div></div>`;
+  }
+  if (S.condition) {
+    h += `<div class="cond"><h4>תנאי להמשך ההתקשרות</h4><p>${esc(S.condition)}</p>` +
+      `<p class="n">התשלום בחתימה מכסה את ${firstMonths(S.prepaidMonths)}. אם התנאי יתקיים, ההתקשרות תימשך ב-${fm(T.monthly.total)} לחודש (כולל מע"מ) החל מהחודש ה-${S.firstBilledMonth}. אם לא — ההתקשרות תסתיים בתום ${firstMonths(S.prepaidMonths)}, ללא התחייבות נוספת.</p></div>`;
+  }
+  h += '<p class="note">תקציב הפרסום המשולם לפלטפורמות (Meta, Google, TikTok) אינו כלול בהצעה, ומשולם על ידי הלקוח ישירות לפלטפורמה.</p>';
+  const vat = S.vatIncluded ? `הסכומים כוללים מע"מ בשיעור ${esc(T.vatPct)}%.` : `מע"מ בשיעור ${esc(T.vatPct)}% מתווסף בשורת הסיכום.`;
+  return `<section class="page"><div class="eyebrow">02 · פירוט חיוב</div><h2>פירוט חיוב</h2><p class="lead">ההצעה ניתנת במחיר כולל אחד לכל השירותים, ולכן לשירות בודד אין מחיר נפרד. ${vat}</p>${h}</section>`;
+}
+function billing(q, T, L, S) {
+  if (S.fixed) return billingFixed(q, T, L, S);
   let h = "";
   if (L.s.length) h += `<div class="blockhd"><span class="badge">א</span><h4>שירותי הקמה</h4><span class="pill p-s">תשלום חד-פעמי</span></div>` + table(L.s, false) + sumBox(T.setup, T, "לתשלום בחתימה", "100% במועד חתימת ההסכם");
   if (L.m.length) h += `<div class="blockhd"><span class="badge">${L.s.length ? "ב" : "א"}</span><h4>שירותים חודשיים</h4><span class="pill p-m">תשלום חודשי</span></div>` + table(L.m, true) + sumBox(T.monthly, T, "תשלום חודשי", `למשך ${esc(q.commitMonths)} חודשים לפחות`);
@@ -117,35 +193,79 @@ function billing(q, T, L) {
   return `<section class="page"><div class="eyebrow">02 · פירוט חיוב</div><h2>פירוט חיוב</h2><p class="lead">המחירים בשקלים ואינם כוללים מע"מ. מע"מ בשיעור ${esc(T.vatPct)}% מתווסף בשורת הסיכום.</p>${(L.s.length || L.m.length) ? h : '<p class="lead">עדיין לא נבחרו שירותים.</p>'}</section>`;
 }
 
-function terms(q, T) {
+function terms(q, T, L, S) {
+  const pre = S.prepaidMonths;
   const t = [
-    ["₪", "תשלום ההקמה", "100% במועד חתימת ההסכם"],
-    ["↻", "תשלום חודשי", "משולם מראש בתחילת כל חודש"],
-    [esc(q.commitMonths), "התחייבות", `${esc(q.commitMonths)} חודשים לשירותים החודשיים`],
-    ["→", "אחרי ההתחייבות", `חודש-בחודש, סיום בהודעה של ${esc(q.noticeDays)} יום מראש`],
-    ["%", 'מע"מ', `המחירים לפני מע"מ. מע"מ ${esc(T.vatPct)}% מתווסף`],
+    S.fixed
+      ? ["₪", "תשלום בחתימה", `${fm(T.setup.total)} כולל מע"מ: ${atSigningWhat(S, L)}`]
+      : ["₪", "תשלום ההקמה", "100% במועד חתימת ההסכם"],
+    ["↻", "תשלום חודשי", pre
+      ? `${fm(T.monthly.total)} כולל מע"מ, מראש בתחילת כל חודש, ${monthlyWhen(q, S)}`
+      : "משולם מראש בתחילת כל חודש"],
+    S.conditional
+      ? [esc(pre), "תקופה ראשונה", `${firstMonths(pre)}, ששולמו בחתימה`]
+      : [esc(q.commitMonths), "התחייבות", `${esc(q.commitMonths)} חודשים לשירותים החודשיים`],
+    S.conditional
+      ? ["→", "המשך ההתקשרות", "בכפוף לתנאי להמשך, ואז חודש-בחודש עם הודעה של " + esc(q.noticeDays) + " יום מראש"]
+      : ["→", "אחרי ההתחייבות", `חודש-בחודש, סיום בהודעה של ${esc(q.noticeDays)} יום מראש`],
+    ["%", 'מע"מ', S.vatIncluded ? `הסכומים כוללים מע"מ ${esc(T.vatPct)}%` : `המחירים לפני מע"מ. מע"מ ${esc(T.vatPct)}% מתווסף`],
     ["✓", "בעלות", "כל התוצרים, הדומיין וחשבונות הפרסום שלכם, אחרי תשלום מלא"],
     ["◎", "תקציב פרסום", "משולם על ידכם ישירות לפלטפורמות"],
     ["⏱", "תוקף ההצעה", `${esc(q.validDays)} יום, עד ${dfmt(addDays(q.quoteDate, q.validDays))}`],
   ];
+  if (S.condition) t.push(["?", "תנאי להמשך", esc(S.condition)]);
   return `<section class="page terms"><div class="eyebrow">03 · תנאים ותהליך</div><h2>התנאים בקצרה</h2><div class="grid g2">` +
     t.map(x => `<div class="card"><h4><span class="ic">${x[0]}</span>${x[1]}</h4><p>${x[2]}</p></div>`).join("") +
     `</div><h3>תהליך העבודה שלנו</h3>${PROCESS_HTML}</section>`;
 }
 
 const CLIENT_ID_PHRASE = ', ח.פ./ע.מ. <span class="bd" data-b="clientId"></span>';
+/* Clauses of AGREEMENT_HTML that a fixed price rewrites (exact text). A
+   missing one is a bug: the agreement would contradict the annex. */
+const AGR = {
+  firstPay: '<li>בתמורה לשירותים ישלם הלקוח לחברה את הסכומים המפורטים בנספח פירוט החיוב (להלן: <b>"התמורה"</b>).</li>',
+  vat: '<li>כל המחירים הנקובים בהסכם ובנספח אינם כוללים מע"מ. מע"מ יתווסף לכל תשלום בשיעור הקבוע בדין במועד התשלום (במועד חתימת ההסכם: <span class="bd" data-b="vat"></span>).</li>',
+  payments: '<li>התמורה עבור שירותי ההקמה תשולם במלואה (100%) במועד חתימת ההסכם. החברה תתחיל בביצוע השירותים לאחר קבלת התשלום.</li><li>התמורה עבור השירותים החודשיים תשולם מראש, בתחילת כל חודש, החל מהחודש שבו מתחיל מתן השירותים החודשיים.</li>',
+  term: '<li>השירותים החודשיים יסופקו לתקופת התחייבות מינימלית של <span class="bd" data-b="commit"></span>, שתחילתה במועד תחילת מתן השירותים החודשיים (להלן: <b>"תקופת ההתחייבות"</b>).</li><li>בתום תקופת ההתחייבות יימשך ההסכם מחודש לחודש, וכל צד רשאי לסיימו בהודעה בכתב לצד השני, <span class="bd" data-b="notice"></span> מראש.</li>',
+};
+for (const [k, v] of Object.entries(AGR)) {
+  if (!AGREEMENT_HTML.includes(v)) console.error(`[quote-document] ⚠️ agreement clause "${k}" not found — fixed-price quotes will not adapt it`);
+}
+/* The agreement of a fixed-price quote: one price for all services, VAT
+   included when the admin said so, the signing payment covering the first
+   months, and the condition for going on after them. */
+function fixedAgreement(html, q, T, S) {
+  const replace = (k, v) => html.replace(AGR[k], v);
+  html = replace("firstPay", AGR.firstPay + '<li>ההצעה ניתנת במחיר כולל לכל השירותים המפורטים בנספח פירוט החיוב, ולשירות בודד אין מחיר נפרד.</li>');
+  if (S.vatIncluded) {
+    html = replace("vat", '<li>הסכומים הנקובים בנספח פירוט החיוב כוללים מע"מ בשיעור הקבוע בדין במועד חתימת ההסכם (<span class="bd" data-b="vat"></span>).</li>');
+  }
+  if (S.prepaidMonths) {
+    const n = S.prepaidMonths;
+    html = replace("payments",
+      `<li>במועד חתימת ההסכם ישלם הלקוח <b>${fm(T.setup.total)}</b>${S.vatIncluded ? ' (כולל מע"מ)' : ""}, המכסים את שירותי ההקמה ואת ${firstMonths(n)} של השירותים החודשיים. החברה תתחיל בביצוע השירותים לאחר קבלת התשלום.</li>` +
+      `<li>ככל שההתקשרות תימשך לאחר ${firstMonths(n)}, התמורה עבור השירותים החודשיים, <b>${fm(T.monthly.total)}</b>${S.vatIncluded ? ' (כולל מע"מ)' : ""} לחודש, תשולם מראש בתחילת כל חודש, החל מהחודש ה-${S.firstBilledMonth}, בחיוב של כרטיס האשראי שבו שולם התשלום במועד החתימה.</li>`);
+  }
+  if (S.conditional) {
+    html = replace("term",
+      `<li>השירותים החודשיים יסופקו לתקופה ראשונה של ${esc(q.commitMonths)} חודשים, שתחילתה במועד תחילת מתן השירותים החודשיים (להלן: <b>"תקופת ההתחייבות"</b>), והתמורה עבורה כלולה בתשלום במועד החתימה.</li>` +
+      `<li>המשך ההתקשרות לאחר תקופת ההתחייבות מותנה בתנאי הבא: <b>${esc(S.condition)}</b>. התקיים התנאי, תודיע על כך החברה ללקוח בכתב, וההסכם יימשך מחודש לחודש בתמורה החודשית האמורה, וכל צד רשאי לסיימו בהודעה בכתב לצד השני, <span class="bd" data-b="notice"></span> מראש. לא התקיים התנאי, יסתיים ההסכם בתום תקופת ההתחייבות, ללא התחייבות נוספת של מי מהצדדים.</li>`);
+  }
+  return html;
+}
 /* ח.פ. / ע.מ. is optional: a signed copy without one drops the phrase instead
    of leaving an empty line. An unsigned copy keeps the line, to fill by hand. */
 const dropClientId = (C, signed) => !!signed && !String(C.id || "").trim();
 
-function agreement(q, T, signed) {
+function agreement(q, T, signed, S) {
   const C = q.client || {};
   const b = {
     date: val(dfmt(q.quoteDate)), companyLegal: val(COMPANY.legal), companyId: val(COMPANY.id),
     client: val(C.name), clientId: val(C.id), clientAddress: val(C.address),
     vat: esc(T.vatPct) + "%", commit: esc(q.commitMonths) + " חודשים", notice: esc(q.noticeDays) + " יום",
   };
-  const html = dropClientId(C, signed) ? AGREEMENT_HTML.replace(CLIENT_ID_PHRASE, "") : AGREEMENT_HTML;
+  let html = dropClientId(C, signed) ? AGREEMENT_HTML.replace(CLIENT_ID_PHRASE, "") : AGREEMENT_HTML;
+  if (S.fixed) html = fixedAgreement(html, q, T, S);
   const body = html.replace(/<span class="bd" data-b="(\w+)"><\/span>/g, (_, k) => `<span class="bd">${b[k] ?? ""}</span>`);
   return `<section class="page agr"><div class="eyebrow">04 · ההסכם</div><h2>הסכם התקשרות למתן שירותים</h2>${body}</section>`;
 }
@@ -171,7 +291,7 @@ function signature(q, T, L, signed) {
     ? `<div class="audit">נחתם אלקטרונית על ידי <b>${esc(signed.name)}</b>${signed.role ? `, ${esc(signed.role)}` : ""} בתאריך ${when.date} בשעה ${when.time} (שעון ישראל)${signed.ip ? ` · כתובת IP ${esc(signed.ip)}` : ""} · מזהה חתימה ${esc(signed.id || "")}</div>`
     : "";
   return `<section class="page"><div class="eyebrow">05 · אישור וחתימה</div><h2>אישור וחתימה</h2><p class="lead">בחתימתם מאשרים הצדדים את הסכם ההתקשרות ואת נספח פירוט החיוב (הצעה מס׳ ${esc(q.quoteNo)} מיום ${dfmt(q.quoteDate)}).</p>
- <div class="confirm">${box}הלקוח מאשר שקרא את ההסכם ואת נספח פירוט החיוב, הבין אותם ומסכים לכל תנאיהם.<br>${box}הלקוח מאשר תשלום של <b>${fm(T.setup.total)}</b> (כולל מע"מ) עבור שירותי ההקמה במועד החתימה${L.m.length ? `, ותשלום חודשי של <b>${fm(T.monthly.total)}</b> (כולל מע"מ) למשך ${esc(q.commitMonths)} חודשים לפחות` : ""}.</div>
+ <div class="confirm">${box}הלקוח מאשר שקרא את ההסכם ואת נספח פירוט החיוב, הבין אותם ומסכים לכל תנאיהם.<br>${box}הלקוח מאשר ${paymentConsent(q)}.</div>
  <div class="sig"><div><h4>הלקוח</h4>${f("שם העסק / הלקוח", C.name)}${dropClientId(C, signed) ? "" : f("ח.פ. / ע.מ.", C.id)}${f("כתובת", C.address)}${f("טלפון", C.phone)}${f('דוא"ל', C.email)}${f("שם החותם ותפקידו", [C.contact, C.role].filter(Boolean).join(", "))}${f("תאריך", when ? when.date : "")}${f("חתימה וחותמת", "", 1, sigImg)}</div>
  <div><h4>דשן מדיה טק</h4>${f("שם הישות", COMPANY.legal)}${f("ח.פ. / ע.מ.", COMPANY.id)}${f("כתובת", COMPANY.address)}${f("טלפון", COMPANY.phone)}${f('דוא"ל', COMPANY.email)}${f("שם החותם ותפקידו", `${COMPANY.signer}, ${COMPANY.role}`)}${f("תאריך", dfmt(q.quoteDate))}${f("חתימה וחותמת", "", 1, stamp() ? `<img class="stampimg" src="${stamp()}" alt="חותמת דשן מדיה טק">` : "")}</div></div>${audit}</section>`;
 }
@@ -196,14 +316,15 @@ const TOOLBAR_CSS = `.tb{position:sticky;top:0;z-index:5;display:flex;gap:8px;ju
 function renderQuoteHtml(q, { signed = null } = {}) {
   const T = q.totals;
   const L = split(q);
+  const S = paymentSchedule(q);
   const title = `${signed ? "הסכם חתום" : "הצעת מחיר"} ${q.quoteNo}${q.client?.name ? " · " + q.client.name : ""}`;
   return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..800&family=Heebo:wght@400;500;700&display=swap">
-<style>${CSS}\n${PACKAGE_CSS}\n${TOOLBAR_CSS}</style><style>${pageCss(q)}</style></head><body class="nohl">
+<style>${CSS}\n${PACKAGE_CSS}\n${FIXED_CSS}\n${TOOLBAR_CSS}</style><style>${pageCss(q)}</style></head><body class="nohl">
 <div class="tb"><button type="button" onclick="window.print()">הדפסה / שמירה כ-PDF</button><span>הצעה מס׳ ${esc(q.quoteNo)}</span>${signed ? `<span class="ok">✓ נחתם ${ilParts(signed.at).date}</span>` : ""}</div>
-<div class="wrap"><main id="doc">${cover(q, T, L)}${included(L)}${billing(q, T, L)}${terms(q, T)}${agreement(q, T, signed)}${signature(q, T, L, signed)}</main></div>
+<div class="wrap"><main id="doc">${cover(q, T, L, S)}${included(L)}${billing(q, T, L, S)}${terms(q, T, L, S)}${agreement(q, T, signed, S)}${signature(q, T, L, signed)}</main></div>
 </body></html>`;
 }
 
-module.exports = { renderQuoteHtml, COMPANY, logo, addDays, ilParts };
+module.exports = { renderQuoteHtml, COMPANY, logo, addDays, ilParts, paymentConsent, firstMonths };

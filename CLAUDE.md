@@ -201,6 +201,23 @@ GitHub integration from `main` of adir7070/C-panel-main (no GitHub Actions).
   all use it, and `agentMaxDiscount()` in `src/api/client.ts` mirrors it.
   The cap applies to whoever saves, so editing a quote someone else gave a
   higher discount fails until the discount is lowered.
+- **Fixed price ("מחיר כולל", admins only; built 2026-12-08).** `quote.fixedPrice`
+  = `{ atSigning, monthly, vatIncluded, prepaidMonths, condition }` replaces
+  the line prices: no discount, and every client-facing price cell (document,
+  `/sign`, `QuoteCard`) says "כלול". Lines keep their catalog prices in the DB.
+  - Only admins create, edit or delete a quote that has one (403 `admins_only`).
+  - `prepaidMonths` N: the signing payment covers the first N months.
+    `ChargeAndCreateToken` still saves the card, the subscription starts
+    with `chargesDone: N`, and the first token charge is month N+1.
+  - `condition` (needs N ≥ 1): commitment = N, and the subscription starts
+    as `awaiting_approval`, which the sweep never charges. Admins see a
+    "decision" alert in `BillingAlertsBanner` a week before the period
+    ends. `action: approve` → `active`; `stop` → ended, `conditionDeclinedAt`.
+  - The agreement's VAT, payment and term clauses are rewritten for the
+    deal (`fixedAgreement` in `quote-document.service.js`). A boot warning
+    appears if `AGREEMENT_HTML` no longer contains them.
+  - `quote.service.paymentSchedule()` is the one "who pays what when" rule,
+    and `quoteSchedule()` in `src/api/quotes.ts` mirrors it.
 - Routes (behind `requireClientAccess`):
   - `/api/cpanel/clients/:phone/quotes`: `GET /defaults`, `POST`, `PATCH /:id`,
     and `GET /:id/document`.
@@ -273,7 +290,7 @@ GitHub integration from `main` of adir7070/C-panel-main (no GitHub Actions).
       scoped to the manager's clients). The client's link then offers a card
       update: `ChargeAndCreateToken` for the month that is due.
   - **Permissions.** Anyone with client access can charge or copy the link;
-    only admins stop or resume (`POST …/quotes/:id/billing`).
+    only admins stop, resume or approve (`POST …/quotes/:id/billing`).
   - **Setup.** Config vars `CARDCOM_TERMINAL_NUMBER` / `CARDCOM_API_NAME` /
     `CARDCOM_API_PASSWORD`, plus `CARDCOM_TOKEN_TERMINAL_NUMBER` if Cardcom
     wants token charges on another terminal.

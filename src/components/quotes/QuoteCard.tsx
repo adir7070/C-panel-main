@@ -1,5 +1,5 @@
 import type { Quote, QuoteBilling } from "../../api/quotes";
-import { billingNeedsCard, formatIls, formatQuoteDate, PAYMENT_METHOD_LABEL } from "../../api/quotes";
+import { billingNeedsCard, firstMonthsLabel, formatIls, formatQuoteDate, PAYMENT_METHOD_LABEL, quoteSchedule } from "../../api/quotes";
 import { Button } from "../ui/Button";
 
 function formatStamp(iso?: string | null) {
@@ -15,16 +15,19 @@ function formatDay(iso?: string | null) {
  *  quote (or the signed copy), edit / delete while it isn't signed. Once
  *  signed: charge it here, or copy the client's link (the same /sign link,
  *  which now offers the payment). Once paid: the monthly billing, which
- *  only admins can stop or resume. */
+ *  only admins can stop or resume — and, for a fixed-price quote whose
+ *  going on depends on a condition, approve once the condition was met. */
 export function QuoteCard({
-  quote, busy, charging, canManageBilling,
+  quote, busy, charging, canManageBilling, canEdit = true,
   onView, onViewSigned, onCopyLink, onEdit, onDelete,
-  onCharge, onCopyPayLink, onStopBilling, onResumeBilling,
+  onCharge, onCopyPayLink, onStopBilling, onResumeBilling, onApproveBilling,
 }: {
   quote: Quote;
   busy?: boolean;
   charging?: boolean;
   canManageBilling?: boolean;
+  /** false: a fixed-price quote, which only admins edit or delete. */
+  canEdit?: boolean;
   onView: () => void;
   onViewSigned: () => void;
   onCopyLink: () => void;
@@ -34,11 +37,13 @@ export function QuoteCard({
   onCopyPayLink: () => void;
   onStopBilling: () => void;
   onResumeBilling: () => void;
+  onApproveBilling: () => void;
 }) {
   const t = quote.totals;
+  const sch = quoteSchedule(quote);
   const setupCount = quote.lines.filter(l => l.billing !== "monthly").length;
   const monthlyCount = quote.lines.length - setupCount;
-  const hasMonthly = t.monthly.count > 0 && t.monthly.total > 0;
+  const hasMonthly = sch.monthly;
   const names = quote.lines.map(l => (l.qty > 1 ? `${l.name} ×${l.qty}` : l.name));
   const signed = quote.signed;
   const locked = !!signed || quote.purchased;
@@ -48,7 +53,10 @@ export function QuoteCard({
   const billing = quote.billing;
   const needsCard = billingNeedsCard(billing);
   const due = !!signed && !quote.purchased && !suspended;
-  const firstAmount = t.setup.total + (hasMonthly ? t.monthly.total : 0);
+  const firstAmount = sch.firstTotal;
+  const firstWhat = sch.prepaidMonths
+    ? `${setupCount ? "הקמה + " : ""}${firstMonthsLabel(sch.prepaidMonths)}`
+    : hasMonthly ? "הקמה + חודש ראשון" : "הקמה";
 
   return (
     <div
@@ -64,8 +72,9 @@ export function QuoteCard({
             {suspended && <span className="badge">ביט בבדיקה</span>}
             {due && <span className="badge" style={{ background: "#FFF3CF", color: "#8A5A00" }}>ממתין לתשלום</span>}
             {quote.purchased && !payment && <span className="badge badge-positive">נרכשה</span>}
+            {sch.fixed && <span className="badge" style={{ background: "#FFF3CF", color: "#8A5A00" }}>מחיר כולל</span>}
             <span className="t-meta" style={{ fontSize: 12 }}>
-              {formatQuoteDate(quote.quoteDate)} · {setupCount} שירותי הקמה · {monthlyCount} חודשיים · התחייבות {quote.commitMonths} חודשים
+              {formatQuoteDate(quote.quoteDate)} · {setupCount} שירותי הקמה · {monthlyCount} חודשיים · {sch.conditional ? `${firstMonthsLabel(sch.prepaidMonths)} ששולמו + המשך בתנאי` : `התחייבות ${quote.commitMonths} חודשים`}
               {t.discountPct > 0 ? ` · הנחה ${t.discountPct}%` : ""}
               {quote.agentName ? ` · ${quote.agentName}` : ""}
             </span>
@@ -90,8 +99,8 @@ export function QuoteCard({
             <Button size="sm" onClick={onCopyLink} disabled={busy}>🔗 העתק קישור לחתימה</Button>
           )}
           <Button size="sm" variant="ghost" onClick={onView} disabled={busy}>הצג הצעה</Button>
-          {!locked && <Button size="sm" variant="ghost" onClick={onEdit} disabled={busy}>ערוך</Button>}
-          {!locked && <Button size="sm" variant="ghost" onClick={onDelete} disabled={busy}>מחק</Button>}
+          {!locked && canEdit && <Button size="sm" variant="ghost" onClick={onEdit} disabled={busy}>ערוך</Button>}
+          {!locked && canEdit && <Button size="sm" variant="ghost" onClick={onDelete} disabled={busy}>מחק</Button>}
         </div>
       </div>
 
@@ -116,7 +125,10 @@ export function QuoteCard({
 
       {due && (
         <Strip tone="warn">
-          ממתין לתשלום של <strong>{formatIls(firstAmount)}</strong> {hasMonthly ? "(הקמה + חודש ראשון, בכרטיס אשראי — משם חיוב חודשי אוטומטי)" : "(כרטיס, ביט, Apple Pay או Google Pay)"}.
+          ממתין לתשלום של <strong>{formatIls(firstAmount)}</strong> {
+            sch.conditional ? `(${firstWhat}, בכרטיס אשראי שנשמר — ההמשך החודשי רק אחרי אישור אדמין שהתנאי התקיים)`
+            : hasMonthly ? `(${firstWhat}, בכרטיס אשראי — משם חיוב חודשי אוטומטי)`
+            : "(כרטיס, ביט, Apple Pay או Google Pay)"}.
           {" "}"קישור לתשלום" הוא אותו קישור של החתימה — אחרי החתימה הוא מציג ללקוח את התשלום.
         </Strip>
       )}
@@ -136,26 +148,48 @@ export function QuoteCard({
       {(quote.duplicatePayments?.length ?? 0) > 0 && (
         <Strip tone="bad">⚠️ ההצעה שולמה {1 + quote.duplicatePayments!.length} פעמים — יש לזכות את התשלום הכפול בקרדקום.</Strip>
       )}
-      {billing && <BillingStrip billing={billing} canManage={!!canManageBilling} busy={busy} onStop={onStopBilling} onResume={onResumeBilling} />}
+      {billing && <BillingStrip billing={billing} canManage={!!canManageBilling} busy={busy} onStop={onStopBilling} onResume={onResumeBilling} onApprove={onApproveBilling} />}
+      {sch.condition && (
+        <Strip tone="info"><span><strong>תנאי להמשך:</strong> {sch.condition}</span></Strip>
+      )}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
-        <Amount label="לתשלום בחתימה" value={formatIls(firstAmount)} sub={hasMonthly ? 'הקמה + חודש ראשון, כולל מע"מ' : 'הקמה, כולל מע"מ'} accent />
-        <Amount label="תשלום חודשי" value={formatIls(t.monthly.total)} sub={`כולל מע"מ · ${quote.commitMonths} חודשים לפחות`} />
-        <Amount label="סה״כ לתקופת ההתחייבות" value={formatIls(t.commitTotal)} sub={`הקמה + ${quote.commitMonths} תשלומים`} />
+        <Amount label="לתשלום בחתימה" value={formatIls(firstAmount)} sub={`${firstWhat}, כולל מע"מ`} accent />
+        <Amount
+          label="תשלום חודשי" value={formatIls(t.monthly.total)}
+          sub={sch.conditional ? `כולל מע"מ · מהחודש ה-${sch.firstBilledMonth}, בתנאי`
+            : sch.prepaidMonths ? `כולל מע"מ · מהחודש ה-${sch.firstBilledMonth}`
+            : `כולל מע"מ · ${quote.commitMonths} חודשים לפחות`}
+        />
+        <Amount
+          label="סה״כ לתקופת ההתחייבות" value={formatIls(t.commitTotal)}
+          sub={sch.prepaidMonths
+            ? (quote.commitMonths > sch.prepaidMonths ? `בחתימה + ${quote.commitMonths - sch.prepaidMonths} תשלומים` : "תשלום אחד בחתימה")
+            : `הקמה + ${quote.commitMonths} תשלומים`}
+        />
       </div>
     </div>
   );
 }
 
-function BillingStrip({ billing: b, canManage, busy, onStop, onResume }: {
-  billing: QuoteBilling; canManage: boolean; busy?: boolean; onStop: () => void; onResume: () => void;
+function BillingStrip({ billing: b, canManage, busy, onStop, onResume, onApprove }: {
+  billing: QuoteBilling; canManage: boolean; busy?: boolean; onStop: () => void; onResume: () => void; onApprove: () => void;
 }) {
   const card = b.last4 ? ` · כרטיס …${b.last4}` : "";
-  const months = `חויבו ${b.chargesDone} ${b.chargesDone === 1 ? "חודש" : "חודשים"}${b.commitMonths ? ` (התחייבות: ${b.commitMonths})` : ""}`;
+  const months = `שולמו ${b.chargesDone} ${b.chargesDone === 1 ? "חודש" : "חודשים"}${b.prepaidMonths ? ` (${b.prepaidMonths} בחתימה)` : ""}${b.commitMonths ? ` · התחייבות: ${b.commitMonths}` : ""}`;
   let tone: StripTone = "info";
   let text: React.ReactNode;
-  if (b.status === "stopped") {
-    text = <>החיוב החודשי נעצר ב-{formatStamp(b.stoppedAt)}{b.stoppedByName ? ` על ידי ${b.stoppedByName}` : ""} · {months}</>;
+  if (b.status === "awaiting_approval") {
+    const ended = b.periodEnded;
+    tone = ended ? "warn" : "info";
+    text = <>
+      {firstMonthsLabel(b.prepaidMonths || 1)} שולמו בחתימה{card}. {ended ? "התקופה הסתיימה" : `התקופה מסתיימת ב-${formatDay(b.nextChargeAt)}`}:
+      {" "}ההמשך ב-<strong>{formatIls(b.amount)}</strong> לחודש מחכה לאישור אדמין שהתנאי התקיים. בלי אישור לא יורד כסף.
+    </>;
+  } else if (b.status === "stopped") {
+    text = b.conditionDeclinedAt
+      ? <>התנאי להמשך לא התקיים: ההתקשרות הסתיימה ב-{formatStamp(b.conditionDeclinedAt)}{b.stoppedByName ? ` (${b.stoppedByName})` : ""} · {months}</>
+      : <>החיוב החודשי נעצר ב-{formatStamp(b.stoppedAt)}{b.stoppedByName ? ` על ידי ${b.stoppedByName}` : ""} · {months}</>;
   } else if (b.status === "past_due") {
     tone = "bad";
     text = <>החיוב החודשי נעצר אחרי {b.maxTries} ניסיונות שנכשלו: <strong>{b.lastError}</strong>. שלחו ללקוח קישור לעדכון כרטיס.</>;
@@ -166,7 +200,10 @@ function BillingStrip({ billing: b, canManage, busy, onStop, onResume }: {
     tone = "bad";
     text = <>החיוב החודשי נכשל ({b.failedAttempts}/{b.maxTries}): <strong>{b.lastError}</strong>. ניסיון נוסף ב-{formatStamp(b.nextAttemptAt)}{card}.</>;
   } else {
-    text = <>חיוב חודשי <strong>{formatIls(b.amount)}</strong> · {months} · החיוב הבא ב-{formatDay(b.nextChargeAt)}{card}</>;
+    text = <>
+      חיוב חודשי <strong>{formatIls(b.amount)}</strong> · {months} · החיוב הבא ב-{formatDay(b.nextChargeAt)}{card}
+      {b.conditionApprovedAt ? ` · התנאי אושר ${formatDay(b.conditionApprovedAt)}${b.conditionApprovedByName ? ` (${b.conditionApprovedByName})` : ""}` : ""}
+    </>;
   }
   return (
     <Strip tone={tone}>
@@ -175,6 +212,12 @@ function BillingStrip({ billing: b, canManage, busy, onStop, onResume }: {
         {!b.live && b.status === "active" && <span style={{ opacity: .75 }}> · מצב בדיקה: החיובים החודשיים עוד לא הופעלו בשרת</span>}
         {b.duplicateCharges > 0 && <strong> · ⚠️ חודש חויב פעמיים — לזכות בקרדקום</strong>}
       </span>
+      {canManage && b.status === "awaiting_approval" && (
+        <>
+          <Button size="sm" onClick={onApprove} disabled={busy} style={{ background: "#15803D", borderColor: "#15803D" }}>✓ התנאי התקיים — המשך חיוב</Button>
+          <Button size="sm" variant="ghost" onClick={onStop} disabled={busy}>✕ לא התקיים — סיים</Button>
+        </>
+      )}
       {canManage && (b.status === "active" || b.status === "past_due" || b.status === "needs_card") && (
         <Button size="sm" variant="ghost" onClick={onStop} disabled={busy}>עצור חיוב חודשי</Button>
       )}

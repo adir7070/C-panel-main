@@ -215,15 +215,21 @@ export function PersonalCatalogTab({ phone }: { phone: string }) {
     }
   }
 
-  async function handleQuoteBilling(q: Quote, action: "stop" | "resume") {
+  async function handleQuoteBilling(q: Quote, action: "stop" | "resume" | "approve") {
     const overdue = billingOverdue(q.billing);
-    const msg = action === "stop"
-      ? `לעצור את החיוב החודשי של הצעה ${q.quoteNo}?\n\nלא יבוצעו חיובים נוספים עד שמנהל יחדש אותו.`
-      : `לחדש את החיוב החודשי של הצעה ${q.quoteNo}?${overdue ? "\n\nהחודש שבפיגור ייגבה בסבב החיובים הקרוב (תוך שעה)." : ""}`;
+    const awaiting = q.billing?.status === "awaiting_approval";
+    const amount = q.billing ? `${q.billing.amount.toLocaleString("en-US")} ₪` : "";
+    const msg = action === "approve"
+      ? `התנאי להמשך של הצעה ${q.quoteNo} התקיים?\n\n"${q.billing?.condition ?? ""}"\n\nהכרטיס השמור יחויב ב-${amount} בכל חודש${overdue ? ", החל מסבב החיובים הקרוב (תוך שעה)" : ` החל מ-${q.billing?.nextChargeAt ? new Date(q.billing.nextChargeAt).toLocaleDateString("he-IL", { timeZone: "Asia/Jerusalem" }) : "מועד החיוב הבא"}`}.`
+      : action === "stop" && awaiting
+        ? `התנאי להמשך של הצעה ${q.quoteNo} לא התקיים?\n\nההתקשרות תסתיים והכרטיס לא יחויב.`
+        : action === "stop"
+          ? `לעצור את החיוב החודשי של הצעה ${q.quoteNo}?\n\nלא יבוצעו חיובים נוספים עד שמנהל יחדש אותו.`
+          : `לחדש את החיוב החודשי של הצעה ${q.quoteNo}?${overdue ? "\n\nהחודש שבפיגור ייגבה בסבב החיובים הקרוב (תוך שעה)." : ""}`;
     if (!window.confirm(msg)) return;
     try {
       await setQuoteBilling(phone, q._id, action);
-      toast.ok(action === "stop" ? "החיוב החודשי נעצר" : "החיוב החודשי חודש");
+      toast.ok(action === "approve" ? "התנאי אושר — החיוב החודשי יתחיל במועדו" : action === "stop" ? (awaiting ? "ההתקשרות הסתיימה, הכרטיס לא יחויב" : "החיוב החודשי נעצר") : "החיוב החודשי חודש");
       reload({ silent: true });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "הפעולה נכשלה");
@@ -512,10 +518,12 @@ export function PersonalCatalogTab({ phone }: { phone: string }) {
               onDelete={() => handleDeleteQuote(q)}
               charging={chargingId === q._id}
               canManageBilling={agent?.role === "admin"}
+              canEdit={!q.fixedPrice || agent?.role === "admin"}
               onCharge={() => handleChargeQuote(q)}
               onCopyPayLink={() => handleCopyPayLink(q)}
               onStopBilling={() => handleQuoteBilling(q, "stop")}
               onResumeBilling={() => handleQuoteBilling(q, "resume")}
+              onApproveBilling={() => handleQuoteBilling(q, "approve")}
             />
           ))}
           {legacyPackages.length > 0 && quotes.length > 0 && (

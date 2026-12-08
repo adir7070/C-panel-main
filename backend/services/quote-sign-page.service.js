@@ -4,7 +4,8 @@
    full agreement in a sheet. Vanilla HTML/CSS/JS so it loads fast on a
    phone without the panel bundle. Server side: routes/quote-sign.routes.js. */
 
-const { logo, COMPANY } = require("./quote-document.service");
+const { logo, COMPANY, paymentConsent, firstMonths } = require("./quote-document.service");
+const { paymentSchedule } = require("./quote.service");
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const fm = n => Math.round(Number(n) || 0).toLocaleString("en-US") + " ₪";
@@ -130,10 +131,11 @@ const featuresHtml = l => (l.isPackage && l.features?.length
   ? `<ul class="feat">${l.features.map(f => `<li><b>${esc(f.name)}</b> · ${esc(f.detail)}</li>`).join("")}</ul>`
   : "");
 
-function servicesHtml(lines, monthly) {
+/* fixed: a fixed-price quote — every line is "כלול" (one price for all). */
+function servicesHtml(lines, monthly, fixed = false) {
   return lines.filter(l => (l.billing === "monthly") === monthly).map(l => `
     <div class="svc"><div><b>${esc(l.name)}${l.qty > 1 ? ` ×${l.qty}` : ""}</b><small>${esc(l.description)}</small>${featuresHtml(l)}</div>
-    <div class="p">${fm(l.price * l.qty)}${monthly ? '<small>לחודש</small>' : ""}</div></div>`).join("");
+    <div class="p">${fixed ? "כלול" : `${fm(l.price * l.qty)}${monthly ? '<small>לחודש</small>' : ""}`}</div></div>`).join("");
 }
 
 /* The payment box under "ההסכם נחתם". pay = quote-payment.payState():
@@ -148,9 +150,13 @@ function paySection(quote, pay, view, paymentFailed) {
   const methods = pay.monthly ? "תשלום בכרטיס אשראי" : `כרטיס אשראי${bit ? " · ביט" : ""} · Apple Pay · Google Pay`;
   const what = card
     ? `מהחודש הבא החיוב החודשי (${fm(pay.monthlyAmount)}) יעבור לכרטיס החדש.`
-    : pay.monthly
-      ? `שירותי ההקמה והחודש הראשון. מהחודש הבא יחויבו ${fm(pay.monthlyAmount)} בכל חודש, באותו כרטיס.`
-      : "תשלום חד-פעמי עבור שירותי ההקמה.";
+    : pay.conditional
+      ? `ההקמה ו${firstMonths(pay.prepaidMonths)}. הכרטיס נשמר בקרדקום: אם ההתקשרות תימשך לפי התנאי, יחויבו ${fm(pay.monthlyAmount)} בכל חודש החל מהחודש ה-${pay.firstBilledMonth}.`
+      : pay.prepaidMonths
+        ? `ההקמה ו${firstMonths(pay.prepaidMonths)}. מהחודש ה-${pay.firstBilledMonth} יחויבו ${fm(pay.monthlyAmount)} בכל חודש, באותו כרטיס.`
+        : pay.monthly
+          ? `שירותי ההקמה והחודש הראשון. מהחודש הבא יחויבו ${fm(pay.monthlyAmount)} בכל חודש, באותו כרטיס.`
+          : "תשלום חד-פעמי עבור שירותי ההקמה.";
   return `
 <section id="pay" class="paybox"${view === "sign" ? " hidden" : ""}>
   <h2>${card ? "עדכון אמצעי תשלום" : "תשלום"}</h2>
@@ -174,9 +180,29 @@ function paidNote(pay) {
 /* view = "sign" | "signed" | "expired" */
 function renderSignPage(quote, { view, validUntil, token, pay = null, paymentFailed = false }) {
   const T = quote.totals;
+  const S = paymentSchedule(quote);
   const C = quote.client || {};
   const setupN = quote.lines.filter(l => l.billing !== "monthly").length;
   const monthlyN = quote.lines.length - setupN;
+  const pre = S.prepaidMonths;
+  const billed = Math.max(0, quote.commitMonths - pre);
+  const heroLabel = pre
+    ? `לתשלום בחתימה (${setupN ? "הקמה + " : ""}${firstMonths(pre)})`
+    : monthlyN ? "לתשלום בחתימה (הקמה + חודש ראשון)" : "לתשלום בחתימה (הקמה)";
+  const monthlyNote = S.conditional
+    ? `כולל מע"מ · מהחודש ה-${S.firstBilledMonth}, אם ההתקשרות תימשך`
+    : pre ? `כולל מע"מ · מהחודש ה-${S.firstBilledMonth}` : `כולל מע"מ · ${esc(quote.commitMonths)} חודשים לפחות`;
+  const commitNote = pre
+    ? (billed ? `בחתימה + ${billed} תשלומים` : "תשלום אחד בחתימה")
+    : `הקמה + ${esc(quote.commitMonths)} תשלומים`;
+  const priceNote = S.fixed
+    ? `ההצעה ניתנת במחיר כולל אחד לכל השירותים, ולכן לשירות בודד אין מחיר נפרד. ${S.vatIncluded ? `הסכומים כוללים מע"מ ${esc(T.vatPct)}%.` : `מע"מ ${esc(T.vatPct)}% מתווסף לסכומים.`}`
+    : `המחירים לפני מע"מ${T.discountPct ? `, לפני הנחה של ${esc(T.discountPct)}% שכבר כלולה בסכומים למעלה` : ""}.`;
+  const monthlyTerm = S.conditional
+    ? `<li>התשלום בחתימה מכסה את ${firstMonths(pre)}. אחר כך ההתקשרות נמשכת רק אם התנאי להמשך התקיים: ${fm(T.monthly.total)} לחודש (כולל מע"מ), בחיוב אוטומטי באותו כרטיס, חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`
+    : pre
+      ? `<li>התשלום בחתימה מכסה את ${firstMonths(pre)}. מהחודש ה-${S.firstBilledMonth}: ${fm(T.monthly.total)} לחודש (כולל מע"מ) בחיוב אוטומטי באותו כרטיס. התחייבות ל-${esc(quote.commitMonths)} חודשים; אחר כך חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`
+      : `<li>תשלום חודשי מראש: החודש הראשון בחתימה, ומשם חיוב אוטומטי בכרטיס האשראי באותו יום בכל חודש. התחייבות ל-${esc(quote.commitMonths)} חודשים; אחר כך חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`;
   const greetName = C.contact || C.name || "";
   const signedAt = quote.signed?.at
     ? new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(quote.signed.at))
@@ -211,18 +237,19 @@ function renderSignPage(quote, { view, validUntil, token, pay = null, paymentFai
     monthlyN ? (monthlyN === 1 ? "שירות חודשי אחד" : `${monthlyN} שירותים חודשיים`) : "",
   ].filter(Boolean).join(" ו")}. עברו עליה, השלימו פרטים וחתמו — זה לוקח דקה.</p>
   <div class="hero">
-    <small>${monthlyN ? "לתשלום בחתימה (הקמה + חודש ראשון)" : "לתשלום בחתימה (הקמה)"}</small>
-    <div class="big num">${fm(T.setup.total + (monthlyN ? T.monthly.total : 0))}</div>
+    <small>${heroLabel}</small>
+    <div class="big num">${fm(S.firstTotal)}</div>
     <div class="n">כולל מע"מ ${esc(T.vatPct)}%</div>
-    ${monthlyN ? `<div class="row"><div><small>תשלום חודשי</small><b class="num">${fm(T.monthly.total)}</b><span class="n">כולל מע"מ · ${esc(quote.commitMonths)} חודשים לפחות</span></div>
-    <div><small>סה"כ ל-${esc(quote.commitMonths)} חודשים</small><b class="num">${fm(T.commitTotal)}</b><span class="n">הקמה + ${esc(quote.commitMonths)} תשלומים</span></div></div>` : ""}
+    ${monthlyN ? `<div class="row"><div><small>תשלום חודשי</small><b class="num">${fm(T.monthly.total)}</b><span class="n">${monthlyNote}</span></div>
+    <div><small>סה"כ ל-${esc(quote.commitMonths)} חודשים</small><b class="num">${fm(T.commitTotal)}</b><span class="n">${commitNote}</span></div></div>` : ""}
   </div>
-  ${setupN ? `<div class="card"><h3>שירותי הקמה <span class="pill p-s">חד-פעמי</span></h3>${servicesHtml(quote.lines, false)}</div>` : ""}
-  ${monthlyN ? `<div class="card"><h3>שירותים חודשיים <span class="pill p-m">חודשי</span></h3>${servicesHtml(quote.lines, true)}</div>` : ""}
-  <p class="note">המחירים לפני מע"מ${T.discountPct ? `, לפני הנחה של ${esc(T.discountPct)}% שכבר כלולה בסכומים למעלה` : ""}.</p>
+  ${setupN ? `<div class="card"><h3>שירותי הקמה <span class="pill p-s">חד-פעמי</span></h3>${servicesHtml(quote.lines, false, S.fixed)}</div>` : ""}
+  ${monthlyN ? `<div class="card"><h3>שירותים חודשיים <span class="pill p-m">חודשי</span></h3>${servicesHtml(quote.lines, true, S.fixed)}</div>` : ""}
+  <p class="note">${priceNote}</p>
+  ${S.condition ? `<div class="card"><h3>תנאי להמשך ההתקשרות</h3><p class="lead" style="margin:0">${esc(S.condition)}</p></div>` : ""}
   <div class="card"><h3>התנאים בקצרה</h3><ul class="terms">
-    <li>תשלום ההקמה: 100% במועד החתימה</li>
-    ${monthlyN ? `<li>תשלום חודשי מראש: החודש הראשון בחתימה, ומשם חיוב אוטומטי בכרטיס האשראי באותו יום בכל חודש. התחייבות ל-${esc(quote.commitMonths)} חודשים; אחר כך חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>` : ""}
+    <li>${pre ? `התשלום בחתימה: ${fm(T.setup.total)} (כולל מע"מ)` : "תשלום ההקמה: 100% במועד החתימה"}</li>
+    ${monthlyN ? monthlyTerm : ""}
     <li>תקציב הפרסום לפלטפורמות (Meta, Google, TikTok) אינו כלול ומשולם ישירות על ידכם</li>
     <li>כל התוצרים, הדומיין וחשבונות הפרסום שלכם, אחרי תשלום מלא</li>
     <li>ההצעה בתוקף עד ${dfmt(validUntil)}</li>
@@ -248,7 +275,7 @@ function renderSignPage(quote, { view, validUntil, token, pay = null, paymentFai
   <h2>חתימה על ההסכם</h2>
   <div class="who"><div id="who"></div><button type="button" data-go="2">עריכה</button></div>
   <label class="chk"><input type="checkbox" id="c1"><span>קראתי את ההסכם ואת נספח פירוט החיוב, הבנתי אותם ואני מסכים/ה לכל תנאיהם. <a href="#" data-open-doc style="color:var(--teal);font-weight:700">להסכם המלא</a></span></label>
-  <label class="chk"><input type="checkbox" id="c2"><span>אני מאשר/ת תשלום של <b>${fm(T.setup.total)}</b> (כולל מע"מ) עבור שירותי ההקמה במועד החתימה${monthlyN ? `, ותשלום חודשי של <b>${fm(T.monthly.total)}</b> (כולל מע"מ) למשך ${esc(quote.commitMonths)} חודשים לפחות` : ""}.</span></label>
+  <label class="chk"><input type="checkbox" id="c2"><span>אני מאשר/ת ${paymentConsent(quote)}.</span></label>
   <div class="padbox">
     <div class="lbl"><b>החתימה שלך</b><span class="note" style="margin:0">חתמו באצבע בתוך המסגרת</span></div>
     <div class="pad" id="pad"><canvas aria-label="משטח חתימה"></canvas><div class="base"></div><div class="x">✕</div><div class="hint">✍️ חתמו כאן</div></div>

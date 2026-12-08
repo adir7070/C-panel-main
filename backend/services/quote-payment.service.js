@@ -12,6 +12,13 @@
    Cardcom issues a חשבונית מס קבלה with every charge and emails it to the
    client.
 
+   A fixed-price quote (quote.service, fixedPrice) may say that the signing
+   payment covers the first N months. Then the first payment is the signing
+   amount alone (still ChargeAndCreateToken, to keep the card), and the card
+   is charged from month N+1. If continuing depends on a condition, the
+   subscription starts as "awaiting_approval": the sweep skips it until an
+   admin confirms the condition was met ("approve") or ends it ("stop").
+
    The page is opened by the client, from the signing page (/sign/<token>),
    or by a manager, through "חייב" in the panel. Both create the page when
    the button is pressed, because a Cardcom page expires 20 minutes after it
@@ -35,6 +42,7 @@
 
 const { ObjectId } = require("mongodb");
 const { getDB } = require("../config/db");
+const { paymentSchedule } = require("./quote.service");
 const cardcom = require("./cardcom-v11.service");
 const purchaseSync = require("./purchase-sync.service");
 
@@ -84,19 +92,27 @@ function hasMonthly(quote) {
 }
 
 /* The first payment: setup, plus the first month when there are monthly
-   lines. Amounts are VAT-inclusive (totals.*.total). */
+   lines — unless a fixed price says the signing payment already covers the
+   first months. Amounts are VAT-inclusive (totals.*.total). */
 function firstPaymentPlan(quote) {
   const T = quote.totals || {};
-  const monthly = hasMonthly(quote);
+  const sch = paymentSchedule(quote);
   const products = [];
-  if (T.setup?.total > 0) products.push({ description: `שירותי הקמה — הצעת מחיר ${quote.quoteNo}`, amount: T.setup.total });
-  if (monthly) products.push({ description: `שירותים חודשיים, חודש 1 — הצעת מחיר ${quote.quoteNo}`, amount: T.monthly.total });
+  if (T.setup?.total > 0) {
+    const what = sch.prepaidMonths > 0
+      ? `תשלום בחתימה: הקמה ו-${sch.prepaidMonths} החודשים הראשונים`
+      : sch.fixed ? "תשלום בחתימה" : "שירותי הקמה";
+    products.push({ description: `${what} — הצעת מחיר ${quote.quoteNo}`, amount: T.setup.total });
+  }
+  if (sch.month1AtSigning) products.push({ description: `שירותים חודשיים, חודש 1 — הצעת מחיר ${quote.quoteNo}`, amount: T.monthly.total });
   const amount = products.reduce((s, p) => s + p.amount, 0);
-  const net = (T.setup?.net || 0) + (monthly ? T.monthly.net : 0);
   return {
-    amount, net, products, monthly,
-    monthlyAmount: monthly ? T.monthly.total : 0,
-    operation: monthly ? "ChargeAndCreateToken" : "ChargeOnly",
+    amount, net: sch.firstNet, products, monthly: sch.monthly,
+    monthlyAmount: sch.monthlyTotal,
+    prepaidMonths: sch.prepaidMonths,
+    conditional: sch.conditional,
+    firstBilledMonth: sch.firstBilledMonth,
+    operation: sch.monthly ? "ChargeAndCreateToken" : "ChargeOnly",
   };
 }
 
@@ -119,7 +135,10 @@ async function payState(quote) {
   if (needsCard(sub)) return { stage: "card", amount: sub.amount, month: (sub.chargesDone || 0) + 1, monthlyAmount: sub.amount, monthly: true };
   return { stage: "paid", ...planView(plan), paidAt: quote.payment?.paidAt || quote.purchasedAt || null };
 }
-const planView = p => ({ amount: p.amount, monthly: p.monthly, monthlyAmount: p.monthlyAmount });
+const planView = p => ({
+  amount: p.amount, monthly: p.monthly, monthlyAmount: p.monthlyAmount,
+  prepaidMonths: p.prepaidMonths, conditional: p.conditional, firstBilledMonth: p.firstBilledMonth,
+});
 
 /* ── opening a payment page ─────────────────────────────────────────── */
 
@@ -338,12 +357,17 @@ async function applyFirst(row, lp, via, now) {
   return { status: "paid" };
 }
 
+/* chargesDone counts the months already paid: month 1 when it was part of
+   the first payment, or the N months a fixed price prepaid. */
 async function createSubscription(quote, lp, paidAt) {
   const tok = cardcom.tokenOf(lp);
   const billingDay = ilDay(paidAt);
-  const next = monthlyDate(paidAt, billingDay, 1);
+  const sch = paymentSchedule(quote);
+  const paidMonths = sch.prepaidMonths || 1;
+  const next = monthlyDate(paidAt, billingDay, paidMonths);
   const T = quote.totals;
   if (!tok) console.error(`[quote-pay] ⚠️ quote ${quote.quoteNo} has monthly lines but Cardcom returned no token`);
+  const status = sch.conditional ? "awaiting_approval" : tok ? "active" : "needs_card";
   try {
     await SUBS().updateOne(
       { quoteId: String(quote._id) },
@@ -360,11 +384,13 @@ async function createSubscription(quote, lp, paidAt) {
         token: tok?.token || null,
         cardExpiry: tok?.cardExpiry || null,
         last4: tok?.last4 || null,
-        status: tok ? "active" : "needs_card",
-        chargesDone: 1,
+        status,
+        chargesDone: paidMonths,
+        prepaidMonths: sch.prepaidMonths,
+        condition: sch.condition || null,
         startedAt: paidAt,
         nextChargeAt: next,
-        nextAttemptAt: tok ? next : null,
+        nextAttemptAt: status === "active" ? next : null,
         failedAttempts: 0,
         createdAt: paidAt,
         updatedAt: paidAt,
@@ -604,6 +630,13 @@ function billingSummary(sub) {
     startedAt: sub.startedAt || null,
     stoppedAt: sub.stoppedAt || null,
     stoppedByName: sub.stoppedBy?.name || null,
+    prepaidMonths: sub.prepaidMonths || 0,
+    condition: sub.condition || null,
+    conditionApprovedAt: sub.conditionApprovedAt || null,
+    conditionApprovedByName: sub.conditionApprovedBy?.name || null,
+    conditionDeclinedAt: sub.conditionDeclinedAt || null,
+    /* awaiting approval and the prepaid months are over */
+    periodEnded: sub.status === "awaiting_approval" && !!sub.nextChargeAt && new Date(sub.nextChargeAt) <= new Date(),
     duplicateCharges: (sub.duplicateCharges || []).length,
     live: BILLING_LIVE(),
   };
@@ -617,17 +650,24 @@ async function attachBilling(packages) {
   return packages.map(p => (byQuote.has(String(p._id)) ? { ...p, billing: billingSummary(byQuote.get(String(p._id))) } : p));
 }
 
-/* Subscriptions that need a person: a failed charge, past due, no card. */
+/* Subscriptions that need a person: a failed charge, past due, no card
+   ("failure") — and, for admins, a conditional continuation whose prepaid
+   months end within a week ("decision": did the condition hold?). */
+const DECISION_AHEAD_MS = 7 * 24 * 3600e3;
 async function alertsFor(agent) {
-  const q = { $or: [{ status: { $in: ["past_due", "needs_card"] } }, { status: "active", failedAttempts: { $gt: 0 } }] };
-  if (agent?.role !== "admin") {
+  const isAdmin = agent?.role === "admin";
+  const or = [{ status: { $in: ["past_due", "needs_card"] } }, { status: "active", failedAttempts: { $gt: 0 } }];
+  if (isAdmin) or.push({ status: "awaiting_approval", nextChargeAt: { $lte: new Date(Date.now() + DECISION_AHEAD_MS) } });
+  const q = { $or: or };
+  if (!isAdmin) {
     const mine = await getDB().collection("cpanel_clients").find({ agentId: String(agent?._id) }, { projection: { phone: 1 } }).toArray();
     q.phone = { $in: mine.map(c => c.phone) };
   }
-  const subs = await SUBS().find(q).sort({ lastFailedAt: -1 }).limit(50).toArray();
+  const subs = await SUBS().find(q).sort({ lastFailedAt: -1, nextChargeAt: 1 }).limit(50).toArray();
   return subs.map(s => ({
     quoteId: s.quoteId, phone: s.phone, quoteNo: s.quoteNo,
     clientName: s.client?.name || s.client?.contact || s.phone,
+    kind: s.status === "awaiting_approval" ? "decision" : "failure",
     ...billingSummary(s),
   }));
 }
@@ -636,20 +676,36 @@ async function setBilling(quote, action, agent) {
   const sub = await SUBS().findOne({ quoteId: String(quote._id) });
   if (!sub) throw new QuotePayError(404, "no_billing", "אין חיוב חודשי להצעה הזאת");
   const now = new Date();
-  if (action === "stop") {
+  const by = { id: agent?._id ? String(agent._id) : null, name: agent?.nickname || agent?.name || null };
+  if (action === "approve") {
+    /* the condition of a fixed-price quote was met: the saved card starts
+       paying from the first month after the prepaid ones (or now, if that
+       date already passed — the sweep charges it within the hour) */
+    if (sub.status !== "awaiting_approval") throw new QuotePayError(409, "not_awaiting", "ההמשך של ההצעה הזאת לא ממתין לאישור");
+    const at = sub.nextChargeAt && sub.nextChargeAt > now ? sub.nextChargeAt : now;
+    const set = { conditionApprovedAt: now, conditionApprovedBy: by, failedAttempts: 0, lastError: null, updatedAt: now };
+    Object.assign(set, sub.token ? { status: "active", nextAttemptAt: at } : { status: "needs_card", nextAttemptAt: null });
+    await SUBS().updateOne({ _id: sub._id, status: "awaiting_approval" }, { $set: set });
+  } else if (action === "stop") {
     if (sub.status === "stopped") return billingSummary(sub);
     await SUBS().updateOne({ _id: sub._id }, { $set: {
-      status: "stopped", stoppedAt: now, nextAttemptAt: null, updatedAt: now,
-      stoppedBy: { id: agent?._id ? String(agent._id) : null, name: agent?.nickname || agent?.name || null },
+      status: "stopped", stoppedAt: now, nextAttemptAt: null, updatedAt: now, stoppedBy: by,
+      /* stopping a continuation that waited for approval = the condition was not met */
+      ...(sub.status === "awaiting_approval" ? { conditionDeclinedAt: now } : {}),
     } });
   } else if (action === "resume") {
+    if (sub.status === "awaiting_approval") throw new QuotePayError(409, "awaiting_approval", "ההמשך ממתין לאישור התנאי — השתמשו ב\"התנאי התקיים\"");
     if (sub.status === "active" && !sub.failedAttempts) return billingSummary(sub);
     if (!sub.token) {
       await SUBS().updateOne({ _id: sub._id }, { $set: { status: "needs_card", failedAttempts: 0, nextAttemptAt: null, updatedAt: now } });
     } else {
       /* an overdue month is charged on the next sweep */
       const at = sub.nextChargeAt && sub.nextChargeAt > now ? sub.nextChargeAt : now;
-      await SUBS().updateOne({ _id: sub._id }, { $set: { status: "active", failedAttempts: 0, lastError: null, nextAttemptAt: at, updatedAt: now }, $unset: { stoppedAt: "", stoppedBy: "" } });
+      await SUBS().updateOne({ _id: sub._id }, { $set: {
+        status: "active", failedAttempts: 0, lastError: null, nextAttemptAt: at, updatedAt: now,
+        /* resuming a continuation that was ended as "condition not met" approves it after all */
+        ...(sub.condition && !sub.conditionApprovedAt ? { conditionApprovedAt: now, conditionApprovedBy: by } : {}),
+      }, $unset: { stoppedAt: "", stoppedBy: "", conditionDeclinedAt: "" } });
     }
   } else {
     throw new QuotePayError(400, "bad_action", "פעולה לא מוכרת");

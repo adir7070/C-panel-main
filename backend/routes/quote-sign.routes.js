@@ -44,7 +44,12 @@ router.get("/sign/:token", async (req, res) => {
       pay = await payments.payState(quote);
     } else if (view === "sign") {
       const plan = payments.firstPaymentPlan(quote);
-      if (plan.amount > 0) pay = { stage: "due", amount: plan.amount, monthly: plan.monthly, monthlyAmount: plan.monthlyAmount };
+      if (plan.amount > 0) {
+        pay = {
+          stage: "due", amount: plan.amount, monthly: plan.monthly, monthlyAmount: plan.monthlyAmount,
+          prepaidMonths: plan.prepaidMonths, conditional: plan.conditional, firstBilledMonth: plan.firstBilledMonth,
+        };
+      }
     }
     html(res, renderSignPage(quote, { view, validUntil: signing.validUntil(quote), token: req.params.token, pay, paymentFailed: req.query.payment === "failed" }));
   } catch (err) {

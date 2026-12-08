@@ -16,7 +16,7 @@ const COL = () => getDB().collection("personal_packages");
 
 function fail(res, err, ctx) {
   if (err instanceof quotes.QuoteError) {
-    return res.status(400).json({ error: err.code, message: err.message });
+    return res.status(err.status || 400).json({ error: err.code, message: err.message });
   }
   console.error(`[Quotes] ${ctx}:`, err.message);
   return res.status(500).json({ error: "server_error", message: "שגיאת שרת — נסה שוב" });
@@ -51,7 +51,7 @@ exports.defaults = async (req, res) => {
 exports.create = async (req, res) => {
   try {
     const { phone } = req.params;
-    const fields = await quotes.buildQuoteFields(req.body, { phone, maxDiscountPct: quotes.maxDiscountFor(req.agent) });
+    const fields = await quotes.buildQuoteFields(req.body, { phone, maxDiscountPct: quotes.maxDiscountFor(req.agent), isAdmin: req.agent?.role === "admin" });
     const quoteNo = await quotes.nextQuoteNo(fields.quoteDate);
     const now = new Date();
     const doc = {
@@ -82,7 +82,7 @@ exports.update = async (req, res) => {
     if (!existing) return;
     if (existing.purchased) return res.status(409).json({ error: "quote_paid", message: "הצעה ששולמה אינה ניתנת לעריכה" });
     if (existing.signed) return res.status(409).json({ error: "quote_signed", message: "הצעה חתומה אינה ניתנת לעריכה — צרו הצעה חדשה" });
-    const fields = await quotes.buildQuoteFields(req.body, { existing, phone: existing.phone, maxDiscountPct: quotes.maxDiscountFor(req.agent) });
+    const fields = await quotes.buildQuoteFields(req.body, { existing, phone: existing.phone, maxDiscountPct: quotes.maxDiscountFor(req.agent), isAdmin: req.agent?.role === "admin" });
     const r = await COL().findOneAndUpdate(
       { _id: existing._id },
       { $set: { ...fields, updatedAt: new Date() } },

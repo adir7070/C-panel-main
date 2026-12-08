@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   getServiceCatalog, getQuoteDefaults, createQuote, updateQuote, computeQuoteTotals, formatIls, todayISO,
-  type CatalogService, type Quote, type QuoteClient, type QuoteInput, type QuoteLine, type ServiceBilling,
-  type ServiceCatalog,
+  quoteSchedule, firstMonthsLabel,
+  type CatalogService, type Quote, type QuoteClient, type QuoteFixedPrice, type QuoteInput, type QuoteLine,
+  type ServiceBilling, type ServiceCatalog,
 } from "../../api/quotes";
 import { searchServices, matchRanges } from "../../lib/serviceSearch";
 import { useToast } from "../../context/ToastContext";
+import { useAuth } from "../../context/AuthContext";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/Spinner";
 import { EmptyState } from "../ui/EmptyState";
@@ -18,6 +20,9 @@ import { Input, Textarea } from "../ui/Input";
  * terms, the chosen services (setup / monthly), "works well together"
  * suggestions and live totals. A quote holds at most one package; services
  * the chosen package already covers are marked "כלול בחבילה".
+ * Admins can switch on "מחיר כולל": one price for the whole quote (at
+ * signing + per month, optionally covering the first months, optionally
+ * with a condition for going on). Every line then shows "כלול".
  * Keyboard: "/" search · ↑↓ move · Enter add/remove · Esc clear.
  */
 
@@ -37,6 +42,7 @@ function lineFromService(s: CatalogService): LineState {
 }
 
 const EMPTY_CLIENT: QuoteClient = { name: "", id: "", contact: "", role: "", phone: "", email: "", address: "" };
+const EMPTY_FIXED: QuoteFixedPrice = { atSigning: 0, monthly: 0, vatIncluded: true, prepaidMonths: 0, condition: "" };
 
 export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   phone: string;
@@ -45,6 +51,8 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   onSaved: (q: Quote, opts: { preview: boolean }) => void;
 }) {
   const toast = useToast();
+  const { agent } = useAuth();
+  const isAdmin = agent?.role === "admin";
   const isEdit = !!quote;
 
   /* ── data ── */
@@ -57,6 +65,8 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   const [validDays, setValidDays] = useState<number>(quote?.validDays ?? 14);
   const [quoteDate, setQuoteDate] = useState<string>(quote?.quoteDate ?? todayISO());
   const [notes, setNotes] = useState<string>(quote?.notes ?? "");
+  const [fixedOn, setFixedOn] = useState<boolean>(!!quote?.fixedPrice);
+  const [fixed, setFixed] = useState<QuoteFixedPrice>(() => ({ ...EMPTY_FIXED, ...(quote?.fixedPrice ?? {}) }));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState<null | "save" | "preview">(null);
   const touch = useCallback(() => setDirty(true), []);
@@ -198,12 +208,30 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   }
 
   /* ── totals + suggestions ── */
-  const totals = useMemo(
-    () => computeQuoteTotals(lines, { discountPct, vatPct, commitMonths, maxDiscountPct: maxDiscount }),
-    [lines, discountPct, vatPct, commitMonths, maxDiscount],
-  );
   const setupLines = lines.filter(l => l.billing !== "monthly");
   const monthlyLines = lines.filter(l => l.billing === "monthly");
+  /* the fixed price as the server will store it (no monthly lines → no
+     monthly price, prepaid months or condition) */
+  const activeFixed = useMemo<QuoteFixedPrice | null>(() => {
+    if (!fixedOn) return null;
+    const hasMonthly = monthlyLines.length > 0;
+    return {
+      atSigning: Math.max(0, Math.round(fixed.atSigning) || 0),
+      monthly: hasMonthly ? Math.max(0, Math.round(fixed.monthly) || 0) : 0,
+      vatIncluded: fixed.vatIncluded,
+      prepaidMonths: hasMonthly ? Math.max(0, Math.min(36, Math.round(fixed.prepaidMonths) || 0)) : 0,
+      condition: hasMonthly && fixed.prepaidMonths > 0 ? fixed.condition.trim() : "",
+    };
+  }, [fixedOn, fixed, monthlyLines.length]);
+  /* the server's rule: with a condition only the prepaid months are committed */
+  const effCommit = activeFixed?.condition ? activeFixed.prepaidMonths
+    : activeFixed?.prepaidMonths ? Math.max(commitMonths, activeFixed.prepaidMonths) : commitMonths;
+  const totals = useMemo(
+    () => computeQuoteTotals(lines, { discountPct: activeFixed ? 0 : discountPct, vatPct, commitMonths: effCommit, maxDiscountPct: maxDiscount, fixed: activeFixed }),
+    [lines, discountPct, vatPct, effCommit, maxDiscount, activeFixed],
+  );
+  const schedule = quoteSchedule({ totals, fixedPrice: activeFixed });
+  const setFixedField = <K extends keyof QuoteFixedPrice>(k: K, v: QuoteFixedPrice[K]) => { setFixed(f => ({ ...f, [k]: v })); touch(); };
 
   const suggestions = useMemo(() => {
     if (!catalog) return [];
@@ -225,12 +253,18 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
     if (lines.length === 0) { toast.warn("הוסף לפחות שירות אחד להצעה"); return; }
     const badCustom = lines.find(l => l.custom && !l.name.trim());
     if (badCustom) { toast.warn("לשירות מותאם חסר שם"); return; }
-    if (discountPct > maxDiscount) { toast.warn(`ההנחה המרבית היא ${maxDiscount}%`); return; }
+    if (!activeFixed && discountPct > maxDiscount) { toast.warn(`ההנחה המרבית היא ${maxDiscount}%`); return; }
+    if (activeFixed) {
+      if (monthlyLines.length > 0 && activeFixed.monthly <= 0) { toast.warn("הזינו את התשלום החודשי במחיר הכולל"); return; }
+      if (activeFixed.atSigning <= 0 && (monthlyLines.length === 0 || activeFixed.prepaidMonths > 0)) { toast.warn("הזינו את הסכום לתשלום בחתימה"); return; }
+    }
     const input: QuoteInput = {
       lines: lines.map(l => (l.custom
         ? { custom: true as const, name: l.name.trim(), description: l.description.trim(), billing: l.billing, price: Number(l.price) || 0, qty: l.qty }
         : { key: l.key as string, qty: l.qty })),
-      client, discountPct, commitMonths, validDays, quoteDate, notes,
+      client, discountPct: activeFixed ? 0 : discountPct, commitMonths: effCommit, validDays, quoteDate, notes,
+      /* only admins send it; switching it off on a quote that had one removes it */
+      ...(isAdmin ? { fixedPrice: activeFixed ?? (quote?.fixedPrice ? null : undefined) } : {}),
     };
     setSaving(preview ? "preview" : "save");
     try {
@@ -387,29 +421,55 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
 
             {/* ═══ Quote ═══ */}
             <aside className="qb-sum" aria-label="ההצעה">
-              <div className="qb-totals" aria-live="polite">
-                <div className="r"><span>הקמה לפני מע"מ</span><b>{formatIls(totals.setup.net)}</b></div>
-                <div className="r"><span>חודשי לפני מע"מ</span><b>{formatIls(totals.monthly.net)}</b></div>
-                {totals.discountPct > 0 && (
-                  <div className="r"><span>הנחה {totals.discountPct}%</span><b>-{formatIls(totals.setup.disc + totals.monthly.disc)}</b></div>
-                )}
-                <div className="big"><span>לתשלום בחתימה (כולל מע"מ)</span><b>{formatIls(totals.setup.total)}</b></div>
-                <div className="r"><span>תשלום חודשי (כולל מע"מ)</span><b>{formatIls(totals.monthly.total)}</b></div>
-                <div className="r"><span>סה"כ ל-{commitMonths} חודשים</span><b>{formatIls(totals.commitTotal)}</b></div>
-              </div>
+              {activeFixed ? (
+                <div className="qb-totals" aria-live="polite">
+                  <div className="r"><span>מחיר כולל · כל השירותים "כלול"</span><b>{activeFixed.vatIncluded ? 'כולל מע"מ' : 'מע"מ מתווסף'}</b></div>
+                  <div className="big"><span>לתשלום בחתימה (כולל מע"מ)</span><b>{formatIls(schedule.firstTotal)}</b></div>
+                  {schedule.prepaidMonths > 0 && <div className="r"><span>מכסה את {setupLines.length ? "ההקמה ו" : ""}{firstMonthsLabel(schedule.prepaidMonths)}</span><b /></div>}
+                  {schedule.monthly && (
+                    <div className="r">
+                      <span>תשלום חודשי (כולל מע"מ){schedule.prepaidMonths > 0 ? ` · מהחודש ה-${schedule.firstBilledMonth}` : ""}{schedule.conditional ? " · בכפוף לתנאי" : ""}</span>
+                      <b>{formatIls(totals.monthly.total)}</b>
+                    </div>
+                  )}
+                  <div className="r"><span>סה"כ ל-{effCommit} חודשים</span><b>{formatIls(totals.commitTotal)}</b></div>
+                </div>
+              ) : (
+                <div className="qb-totals" aria-live="polite">
+                  <div className="r"><span>הקמה לפני מע"מ</span><b>{formatIls(totals.setup.net)}</b></div>
+                  <div className="r"><span>חודשי לפני מע"מ</span><b>{formatIls(totals.monthly.net)}</b></div>
+                  {totals.discountPct > 0 && (
+                    <div className="r"><span>הנחה {totals.discountPct}%</span><b>-{formatIls(totals.setup.disc + totals.monthly.disc)}</b></div>
+                  )}
+                  <div className="big"><span>לתשלום בחתימה (כולל מע"מ)</span><b>{formatIls(totals.setup.total)}</b></div>
+                  <div className="r"><span>תשלום חודשי (כולל מע"מ)</span><b>{formatIls(totals.monthly.total)}</b></div>
+                  <div className="r"><span>סה"כ ל-{commitMonths} חודשים</span><b>{formatIls(totals.commitTotal)}</b></div>
+                </div>
+              )}
+
+              {isAdmin && (
+                <FixedPriceCard
+                  on={fixedOn}
+                  value={fixed}
+                  hasSetup={setupLines.length > 0}
+                  hasMonthly={monthlyLines.length > 0}
+                  onToggle={v => { setFixedOn(v); touch(); }}
+                  onChange={setFixedField}
+                />
+              )}
 
               <div className="qb-card">
                 <h4>שירותי הקמה <span className="t-meta" style={{ fontWeight: 600 }}>· {setupLines.length}</span></h4>
                 {setupLines.length === 0
                   ? <p className="t-meta" style={{ margin: 0, fontSize: 12 }}>לא נבחרו שירותי הקמה.</p>
-                  : setupLines.map(l => <LineRow key={l.uid} l={l} onQty={q => setQty(l.uid, q)} onRemove={() => removeLine(l.uid)} onPatch={p => patchLine(l.uid, p)} />)}
+                  : setupLines.map(l => <LineRow key={l.uid} l={l} included={fixedOn} onQty={q => setQty(l.uid, q)} onRemove={() => removeLine(l.uid)} onPatch={p => patchLine(l.uid, p)} />)}
               </div>
 
               <div className="qb-card">
                 <h4>שירותים חודשיים <span className="t-meta" style={{ fontWeight: 600 }}>· {monthlyLines.length}</span></h4>
                 {monthlyLines.length === 0
                   ? <p className="t-meta" style={{ margin: 0, fontSize: 12 }}>לא נבחרו שירותים חודשיים.</p>
-                  : monthlyLines.map(l => <LineRow key={l.uid} l={l} onQty={q => setQty(l.uid, q)} onRemove={() => removeLine(l.uid)} onPatch={p => patchLine(l.uid, p)} />)}
+                  : monthlyLines.map(l => <LineRow key={l.uid} l={l} included={fixedOn} onQty={q => setQty(l.uid, q)} onRemove={() => removeLine(l.uid)} onPatch={p => patchLine(l.uid, p)} />)}
               </div>
 
               {suggestions.length > 0 && (
@@ -432,6 +492,11 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
               <div className="qb-card">
                 <h4>תנאים</h4>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  {fixedOn ? (
+                    <MiniField label="הנחה %">
+                      <span className="t-meta" style={{ fontSize: 12, padding: "8px 0" }}>אין — המחיר הכולל קובע</span>
+                    </MiniField>
+                  ) : (
                   <MiniField label={maxDiscount >= 100 ? "הנחה %" : `הנחה % (עד ${maxDiscount})`}>
                     <div style={{ display: "flex", gap: 4 }}>
                       <Input
@@ -445,8 +510,12 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
                       ))}
                     </div>
                   </MiniField>
-                  <MiniField label="התחייבות (חודשים)">
-                    <Input type="number" min={1} max={36} value={commitMonths} onChange={e => { setCommitMonths(Math.max(1, Math.min(36, Number(e.target.value) || 1))); touch(); }} />
+                  )}
+                  <MiniField label={activeFixed?.condition ? "התחייבות (= החודשים ששולמו)" : "התחייבות (חודשים)"}>
+                    <Input
+                      type="number" min={1} max={36} value={effCommit} disabled={!!activeFixed?.condition}
+                      onChange={e => { setCommitMonths(Math.max(1, Math.min(36, Number(e.target.value) || 1))); touch(); }}
+                    />
                   </MiniField>
                   <MiniField label="תאריך ההצעה">
                     <Input type="date" value={quoteDate} onChange={e => { setQuoteDate(e.target.value); touch(); }} />
@@ -560,8 +629,10 @@ function PackageValue({ s }: { s: CatalogService }) {
   );
 }
 
-function LineRow({ l, onQty, onRemove, onPatch }: {
+function LineRow({ l, included, onQty, onRemove, onPatch }: {
   l: LineState;
+  /** Fixed price: the line has no price of its own. */
+  included?: boolean;
   onQty: (q: number) => void;
   onRemove: () => void;
   onPatch: (p: Partial<LineState>) => void;
@@ -580,7 +651,9 @@ function LineRow({ l, onQty, onRemove, onPatch }: {
             <option value="setup">הקמה</option>
             <option value="monthly">חודשי</option>
           </select>
-          <Input type="number" min={0} value={l.price} onChange={e => onPatch({ price: Math.max(0, Number(e.target.value) || 0) })} placeholder={'מחיר לפני מע"מ'} />
+          {included
+            ? <span className="t-meta" style={{ fontSize: 12, fontWeight: 700 }}>כלול</span>
+            : <Input type="number" min={0} value={l.price} onChange={e => onPatch({ price: Math.max(0, Number(e.target.value) || 0) })} placeholder={'מחיר לפני מע"מ'} />}
           <Qty value={l.qty} onChange={onQty} />
         </div>
       </div>
@@ -590,11 +663,77 @@ function LineRow({ l, onQty, onRemove, onPatch }: {
     <div className="qb-line">
       <div style={{ minWidth: 0 }}>
         <div className="nm">{l.name}{l.isPackage && <span className="qb-tag pkg" style={{ marginInlineStart: 6 }}>חבילה</span>}</div>
-        <div className="sub">{formatIls(l.price)}{l.billing === "monthly" ? " לחודש" : ""}{l.onDemand ? " · לפי הזמנה" : ""}{l.isPackage && l.features?.length ? ` · ${l.features.length} רכיבים` : ""}</div>
+        <div className="sub">{included ? "כלול במחיר הכולל" : `${formatIls(l.price)}${l.billing === "monthly" ? " לחודש" : ""}`}{l.onDemand ? " · לפי הזמנה" : ""}{l.isPackage && l.features?.length ? ` · ${l.features.length} רכיבים` : ""}</div>
       </div>
       {l.isPackage ? <span /> : <Qty value={l.qty} onChange={onQty} />}
-      <span className="tot">{formatIls(l.price * l.qty)}</span>
+      <span className="tot">{included ? "כלול" : formatIls(l.price * l.qty)}</span>
       <button type="button" className="qb-x" onClick={onRemove} aria-label={`הסר ${l.name}`}>×</button>
+    </div>
+  );
+}
+
+/* Admins only: one price for the whole quote. */
+function FixedPriceCard({ on, value: f, hasSetup, hasMonthly, onToggle, onChange }: {
+  on: boolean;
+  value: QuoteFixedPrice;
+  hasSetup: boolean;
+  hasMonthly: boolean;
+  onToggle: (on: boolean) => void;
+  onChange: <K extends keyof QuoteFixedPrice>(k: K, v: QuoteFixedPrice[K]) => void;
+}) {
+  const num = (v: string) => Math.max(0, Math.round(Number(v) || 0));
+  const prepaid = hasMonthly ? f.prepaidMonths : 0;
+  return (
+    <div className="qb-card" style={on ? { borderColor: "#F2B63C", boxShadow: "0 0 0 1px #F2B63C inset" } : undefined}>
+      <h4>
+        מחיר כולל <span className="t-meta" style={{ fontWeight: 500 }}>(אדמין)</span>
+        <label style={{ marginInlineStart: "auto", display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+          <input type="checkbox" checked={on} onChange={e => onToggle(e.target.checked)} />
+          {on ? "פעיל" : "הפעלה"}
+        </label>
+      </h4>
+      {!on ? (
+        <p className="t-meta" style={{ margin: 0, fontSize: 12 }}>
+          מחיר אחד לכל ההצעה במקום המחירון. ליד כל שירות יופיע "כלול": במסמך, בדף החתימה ובפאנל.
+        </p>
+      ) : (
+        <>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <MiniField label="לתשלום בחתימה ₪">
+              <Input type="number" min={0} value={f.atSigning || ""} onChange={e => onChange("atSigning", num(e.target.value))} placeholder="5000" />
+            </MiniField>
+            <MiniField label={hasMonthly ? "תשלום חודשי ₪" : "תשלום חודשי (אין שירותים חודשיים)"}>
+              <Input type="number" min={0} value={hasMonthly ? f.monthly || "" : ""} disabled={!hasMonthly} onChange={e => onChange("monthly", num(e.target.value))} placeholder="2500" />
+            </MiniField>
+            <MiniField label="התשלום בחתימה מכסה (חודשים)">
+              <Input type="number" min={0} max={36} value={prepaid} disabled={!hasMonthly} onChange={e => onChange("prepaidMonths", Math.min(36, num(e.target.value)))} />
+            </MiniField>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--ink-2)", cursor: "pointer", alignSelf: "end", paddingBottom: 8 }}>
+              <input type="checkbox" checked={f.vatIncluded} onChange={e => onChange("vatIncluded", e.target.checked)} />
+              הסכומים כוללים מע"מ
+            </label>
+          </div>
+          {hasMonthly && (
+            <MiniField label={prepaid > 0 ? "תנאי להמשך (לא חובה)" : "תנאי להמשך: קודם קבעו כמה חודשים התשלום בחתימה מכסה"}>
+              <Textarea
+                rows={3} value={f.condition} disabled={prepaid < 1}
+                onChange={e => onChange("condition", e.target.value)}
+                placeholder="למשל: במהלך החודשיים הראשונים ייסגרו לפחות 5 עסקאות מלידים שהגיעו מהקמפיינים"
+              />
+            </MiniField>
+          )}
+          <p className="t-meta" style={{ margin: 0, fontSize: 11.5, lineHeight: 1.5 }}>
+            {!hasMonthly
+              ? "הלקוח משלם את הסכום בחתימה, פעם אחת."
+              : prepaid > 0
+                ? `בחתימה נגבה הסכום שלמעלה ומכסה את ${hasSetup ? "ההקמה ו" : ""}${firstMonthsLabel(prepaid)}. הכרטיס נשמר, והחיוב החודשי מתחיל בחודש ה-${prepaid + 1}.`
+                : "בחתימה נגבים הסכום שלמעלה והחודש הראשון. מהחודש השני הכרטיס מחויב בכל חודש."}
+            {hasMonthly && prepaid > 0 && f.condition.trim()
+              ? " עם תנאי: בסוף התקופה אדמין מאשר אם התנאי התקיים. בלי אישור לא יורד כסף נוסף."
+              : ""}
+          </p>
+        </>
+      )}
     </div>
   );
 }
