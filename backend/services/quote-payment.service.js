@@ -42,7 +42,7 @@
 
 const { ObjectId } = require("mongodb");
 const { getDB } = require("../config/db");
-const { paymentSchedule } = require("./quote.service");
+const { paymentSchedule, freeMonthsLabel } = require("./quote.service");
 const cardcom = require("./cardcom-v11.service");
 const purchaseSync = require("./purchase-sync.service");
 
@@ -100,7 +100,7 @@ function firstPaymentPlan(quote) {
   const products = [];
   if (T.setup?.total > 0) {
     const what = sch.prepaidMonths > 0
-      ? `תשלום בחתימה: הקמה ו-${sch.prepaidMonths} החודשים הראשונים`
+      ? `תשלום בחתימה: הקמה ו-${sch.prepaidMonths} החודשים הראשונים${sch.freeMonths ? ` (מתוכם ${freeMonthsLabel(sch.freeMonths)})` : ""}`
       : sch.fixed ? "תשלום בחתימה" : "שירותי הקמה";
     products.push({ description: `${what} — הצעת מחיר ${quote.quoteNo}`, amount: T.setup.total });
   }
@@ -110,6 +110,7 @@ function firstPaymentPlan(quote) {
     amount, net: sch.firstNet, products, monthly: sch.monthly,
     monthlyAmount: sch.monthlyTotal,
     prepaidMonths: sch.prepaidMonths,
+    freeMonths: sch.freeMonths,
     conditional: sch.conditional,
     firstBilledMonth: sch.firstBilledMonth,
     operation: sch.monthly ? "ChargeAndCreateToken" : "ChargeOnly",
@@ -137,7 +138,7 @@ async function payState(quote) {
 }
 const planView = p => ({
   amount: p.amount, monthly: p.monthly, monthlyAmount: p.monthlyAmount,
-  prepaidMonths: p.prepaidMonths, conditional: p.conditional, firstBilledMonth: p.firstBilledMonth,
+  prepaidMonths: p.prepaidMonths, freeMonths: p.freeMonths, conditional: p.conditional, firstBilledMonth: p.firstBilledMonth,
 });
 
 /* ── opening a payment page ─────────────────────────────────────────── */

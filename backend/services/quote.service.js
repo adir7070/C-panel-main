@@ -17,7 +17,11 @@
    covers the first N months of the monthly services (prepaidMonths), and
    that continuing after those months depends on a condition: then the
    saved card is not charged again until an admin confirms the condition
-   was met (quote-payment.service, status "awaiting_approval"). */
+   was met (quote-payment.service, status "awaiting_approval").
+   freeMonths (added 2026-12-14) says that some of the prepaid months are a
+   gift: "3 חודשים × 2,500, חודש אחד מתנה → 5,000". It changes what the
+   client reads, never what is charged; the signing payment must still
+   cover the months that are not free. */
 
 const { getDB } = require("../config/db");
 
@@ -197,7 +201,18 @@ function cleanFixedPrice(raw, lines) {
   const condition = hasMonthly ? str(raw.condition, 1000) : "";
   if (condition && prepaidMonths < 1) throw new QuoteError("תנאי להמשך דורש שהתשלום בחתימה יכסה לפחות חודש אחד");
   if (atSigning <= 0 && (!hasMonthly || prepaidMonths > 0)) throw new QuoteError("הזינו את הסכום לתשלום בחתימה");
-  return { atSigning, monthly, vatIncluded: !!raw.vatIncluded, prepaidMonths, condition };
+  /* gift months are some of the prepaid ones; the rest must be paid for */
+  const freeMonths = prepaidMonths > 0 ? int(raw.freeMonths, 0, prepaidMonths, 0) : 0;
+  const minAtSigning = (prepaidMonths - freeMonths) * monthly;
+  if (freeMonths > 0 && atSigning < minAtSigning) {
+    throw new QuoteError(`עם ${freeMonthsLabel(freeMonths)}, התשלום בחתימה צריך לכסות לפחות ${prepaidMonths - freeMonths} × ${monthly.toLocaleString("en-US")} = ${minAtSigning.toLocaleString("en-US")} ₪`);
+  }
+  return { atSigning, monthly, vatIncluded: !!raw.vatIncluded, prepaidMonths, freeMonths, condition };
+}
+
+/* "חודש אחד מתנה" / "2 חודשים מתנה" */
+function freeMonthsLabel(n) {
+  return n === 1 ? "חודש אחד מתנה" : `${n} חודשים מתנה`;
 }
 
 /* When the client pays what — one rule for the payment service, the
@@ -213,12 +228,26 @@ function paymentSchedule(quote) {
   const f = quote?.fixedPrice || null;
   const monthly = !!T.monthly && T.monthly.count > 0 && T.monthly.total > 0;
   const prepaidMonths = monthly && f ? Number(f.prepaidMonths) || 0 : 0;
+  const freeMonths = prepaidMonths > 0 ? Math.min(prepaidMonths, Number(f?.freeMonths) || 0) : 0;
   const month1AtSigning = monthly && prepaidMonths === 0;
   return {
     fixed: !!f,
     vatIncluded: !!f?.vatIncluded,
     monthly,
     prepaidMonths,
+    freeMonths,
+    /* the gift spelled out, in the fixed price's own amounts (VAT included
+       or not, as the admin typed them): months × monthly − the free ones,
+       plus whatever of the signing payment is for the setup */
+    gift: freeMonths > 0 ? {
+      months: prepaidMonths,
+      paidMonths: prepaidMonths - freeMonths,
+      monthly: f.monthly,
+      value: prepaidMonths * f.monthly,
+      freeValue: freeMonths * f.monthly,
+      setupPart: Math.max(0, f.atSigning - (prepaidMonths - freeMonths) * f.monthly),
+      atSigning: f.atSigning,
+    } : null,
     month1AtSigning,
     conditional: prepaidMonths > 0 && !!f?.condition,
     condition: prepaidMonths > 0 ? f?.condition || "" : "",
@@ -303,5 +332,5 @@ async function buildQuoteFields(body, { existing = null, phone, maxDiscountPct =
 module.exports = {
   MAX_DISCOUNT_PCT, VAT_PCT, DEFAULTS, QuoteError, maxDiscountFor,
   computeTotals, nextQuoteNo, resolveLines, clientDefaults, buildQuoteFields, todayIL, cleanClient,
-  cleanFixedPrice, paymentSchedule, vatSplit,
+  cleanFixedPrice, paymentSchedule, vatSplit, freeMonthsLabel,
 };

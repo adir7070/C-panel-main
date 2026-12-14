@@ -4,7 +4,7 @@
    full agreement in a sheet. Vanilla HTML/CSS/JS so it loads fast on a
    phone without the panel bundle. Server side: routes/quote-sign.routes.js. */
 
-const { logo, COMPANY, paymentConsent, firstMonths } = require("./quote-document.service");
+const { logo, COMPANY, paymentConsent, firstMonths, giftPhrase, giftOf } = require("./quote-document.service");
 const { paymentSchedule } = require("./quote.service");
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -51,6 +51,7 @@ h2{font-size:19px;color:var(--navy);font-weight:800;margin-bottom:4px}
 .svc small{display:block;color:var(--muted);font-size:13px;line-height:1.4}
 .svc .p{white-space:nowrap;font-weight:700;color:var(--navy);font-family:'Rubik',Arial}
 .svc .p small{text-align:left}
+.giftb{display:inline-block;margin-top:10px;background:#E8F8EF;color:#15803D;border-radius:20px;padding:5px 12px;font-weight:700;font-size:14px}
 .svc .feat{list-style:none;margin-top:6px;font-size:13px;color:var(--muted);line-height:1.45}
 .svc .feat li{padding:3px 0}.svc .feat b{display:inline;font-size:13px}
 .note{font-size:13px;color:var(--muted);margin-top:8px}
@@ -151,9 +152,9 @@ function paySection(quote, pay, view, paymentFailed) {
   const what = card
     ? `מהחודש הבא החיוב החודשי (${fm(pay.monthlyAmount)}) יעבור לכרטיס החדש.`
     : pay.conditional
-      ? `ההקמה ו${firstMonths(pay.prepaidMonths)}. הכרטיס נשמר בקרדקום: אם ההתקשרות תימשך לפי התנאי, יחויבו ${fm(pay.monthlyAmount)} בכל חודש החל מהחודש ה-${pay.firstBilledMonth}.`
+      ? `ההקמה ו${firstMonths(pay.prepaidMonths)}${giftOf(pay)}. הכרטיס נשמר בקרדקום: אם ההתקשרות תימשך לפי התנאי, יחויבו ${fm(pay.monthlyAmount)} בכל חודש החל מהחודש ה-${pay.firstBilledMonth}.`
       : pay.prepaidMonths
-        ? `ההקמה ו${firstMonths(pay.prepaidMonths)}. מהחודש ה-${pay.firstBilledMonth} יחויבו ${fm(pay.monthlyAmount)} בכל חודש, באותו כרטיס.`
+        ? `ההקמה ו${firstMonths(pay.prepaidMonths)}${giftOf(pay)}. מהחודש ה-${pay.firstBilledMonth} יחויבו ${fm(pay.monthlyAmount)} בכל חודש, באותו כרטיס.`
         : pay.monthly
           ? `שירותי ההקמה והחודש הראשון. מהחודש הבא יחויבו ${fm(pay.monthlyAmount)} בכל חודש, באותו כרטיס.`
           : "תשלום חד-פעמי עבור שירותי ההקמה.";
@@ -189,19 +190,27 @@ function renderSignPage(quote, { view, validUntil, token, pay = null, paymentFai
   const heroLabel = pre
     ? `לתשלום בחתימה (${setupN ? "הקמה + " : ""}${firstMonths(pre)})`
     : monthlyN ? "לתשלום בחתימה (הקמה + חודש ראשון)" : "לתשלום בחתימה (הקמה)";
+  /* a fixed price typed before VAT reads "2,500 ₪ + מע"מ (2,950 ₪)" */
+  const plusVat = S.fixed && !S.vatIncluded;
+  const amt = b => (plusVat ? `${fm(b.net)} + מע"מ (${fm(b.total)})` : `${fm(b.total)} (כולל מע"מ)`);
   const monthlyNote = S.conditional
     ? `כולל מע"מ · מהחודש ה-${S.firstBilledMonth}, אם ההתקשרות תימשך`
-    : pre ? `כולל מע"מ · מהחודש ה-${S.firstBilledMonth}` : `כולל מע"מ · ${esc(quote.commitMonths)} חודשים לפחות`;
+    : pre ? `${plusVat ? `${fm(T.monthly.net)} + מע"מ` : 'כולל מע"מ'} · מהחודש ה-${S.firstBilledMonth}` : `כולל מע"מ · ${esc(quote.commitMonths)} חודשים לפחות`;
   const commitNote = pre
     ? (billed ? `בחתימה + ${billed} תשלומים` : "תשלום אחד בחתימה")
     : `הקמה + ${esc(quote.commitMonths)} תשלומים`;
   const priceNote = S.fixed
     ? `ההצעה ניתנת במחיר כולל אחד לכל השירותים, ולכן לשירות בודד אין מחיר נפרד. ${S.vatIncluded ? `הסכומים כוללים מע"מ ${esc(T.vatPct)}%.` : `מע"מ ${esc(T.vatPct)}% מתווסף לסכומים.`}`
     : `המחירים לפני מע"מ${T.discountPct ? `, לפני הנחה של ${esc(T.discountPct)}% שכבר כלולה בסכומים למעלה` : ""}.`;
+  /* the free months spelled out, in the amounts as the admin typed them */
+  const G = S.gift;
+  const giftTerm = G
+    ? `<li><span>🎁 <b>${esc(giftPhrase(S))}</b>. ${G.months} חודשים × ${fm(G.monthly)} = ${fm(G.value)}, פחות ${fm(G.freeValue)} מתנה${G.setupPart ? `, ועוד ${fm(G.setupPart)} הקמה` : setupN ? ", וההקמה כלולה" : ""}. התשלום בחתימה: <b>${amt(T.setup)}</b></span></li>`
+    : "";
   const monthlyTerm = S.conditional
-    ? `<li>התשלום בחתימה מכסה את ${firstMonths(pre)}. אחר כך ההתקשרות נמשכת רק אם התנאי להמשך התקיים: ${fm(T.monthly.total)} לחודש (כולל מע"מ), בחיוב אוטומטי באותו כרטיס, חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`
+    ? `<li>התשלום בחתימה מכסה את ${firstMonths(pre)}${giftOf(S)}. אחר כך ההתקשרות נמשכת רק אם התנאי להמשך התקיים: ${fm(T.monthly.total)} לחודש (כולל מע"מ), בחיוב אוטומטי באותו כרטיס, חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`
     : pre
-      ? `<li>התשלום בחתימה מכסה את ${firstMonths(pre)}. מהחודש ה-${S.firstBilledMonth}: ${fm(T.monthly.total)} לחודש (כולל מע"מ) בחיוב אוטומטי באותו כרטיס. התחייבות ל-${esc(quote.commitMonths)} חודשים; אחר כך חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`
+      ? `<li>התשלום בחתימה מכסה את ${firstMonths(pre)}${giftOf(S)}. מהחודש ה-${S.firstBilledMonth}: ${amt(T.monthly)} לחודש, בחיוב אוטומטי באותו כרטיס. התחייבות ל-${esc(quote.commitMonths)} חודשים; אחר כך חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`
       : `<li>תשלום חודשי מראש: החודש הראשון בחתימה, ומשם חיוב אוטומטי בכרטיס האשראי באותו יום בכל חודש. התחייבות ל-${esc(quote.commitMonths)} חודשים; אחר כך חודש-בחודש עם הודעה של ${esc(quote.noticeDays)} יום</li>`;
   const greetName = C.contact || C.name || "";
   const signedAt = quote.signed?.at
@@ -240,6 +249,7 @@ function renderSignPage(quote, { view, validUntil, token, pay = null, paymentFai
     <small>${heroLabel}</small>
     <div class="big num">${fm(S.firstTotal)}</div>
     <div class="n">כולל מע"מ ${esc(T.vatPct)}%</div>
+    ${S.freeMonths ? `<div class="giftb">🎁 ${esc(giftPhrase(S))}</div>` : ""}
     ${monthlyN ? `<div class="row"><div><small>תשלום חודשי</small><b class="num">${fm(T.monthly.total)}</b><span class="n">${monthlyNote}</span></div>
     <div><small>סה"כ ל-${esc(quote.commitMonths)} חודשים</small><b class="num">${fm(T.commitTotal)}</b><span class="n">${commitNote}</span></div></div>` : ""}
   </div>
@@ -248,7 +258,7 @@ function renderSignPage(quote, { view, validUntil, token, pay = null, paymentFai
   <p class="note">${priceNote}</p>
   ${S.condition ? `<div class="card"><h3>תנאי להמשך ההתקשרות</h3><p class="lead" style="margin:0">${esc(S.condition)}</p></div>` : ""}
   <div class="card"><h3>התנאים בקצרה</h3><ul class="terms">
-    <li>${pre ? `התשלום בחתימה: ${fm(T.setup.total)} (כולל מע"מ)` : "תשלום ההקמה: 100% במועד החתימה"}</li>
+    ${giftTerm || `<li>${pre ? `התשלום בחתימה: ${amt(T.setup)}` : "תשלום ההקמה: 100% במועד החתימה"}</li>`}
     ${monthlyN ? monthlyTerm : ""}
     <li>תקציב הפרסום לפלטפורמות (Meta, Google, TikTok) אינו כלול ומשולם ישירות על ידכם</li>
     <li>כל התוצרים, הדומיין וחשבונות הפרסום שלכם, אחרי תשלום מלא</li>

@@ -47,7 +47,7 @@ router.get("/sign/:token", async (req, res) => {
       if (plan.amount > 0) {
         pay = {
           stage: "due", amount: plan.amount, monthly: plan.monthly, monthlyAmount: plan.monthlyAmount,
-          prepaidMonths: plan.prepaidMonths, conditional: plan.conditional, firstBilledMonth: plan.firstBilledMonth,
+          prepaidMonths: plan.prepaidMonths, freeMonths: plan.freeMonths, conditional: plan.conditional, firstBilledMonth: plan.firstBilledMonth,
         };
       }
     }

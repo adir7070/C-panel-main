@@ -209,6 +209,14 @@ GitHub integration from `main` of adir7070/C-panel-main (no GitHub Actions).
   - `prepaidMonths` N: the signing payment covers the first N months.
     `ChargeAndCreateToken` still saves the card, the subscription starts
     with `chargesDone: N`, and the first token charge is month N+1.
+  - `freeMonths` F (≤ N, added 2026-12-14): F of the prepaid months are a
+    gift ("חודש אחד מתנה: 3 חודשים במחיר של 2"). It only changes what the
+    client reads (document gift box, `/sign`, agreement, consent, the
+    Cardcom invoice line), never what is charged; `atSigning` must be ≥
+    (N − F) × monthly, and anything above that is shown as the setup.
+  - With VAT not included, the client-facing amounts read "2,500 ₪ + מע"מ
+    (2,950 ₪)" (agreement: `agrAmount`), because the agreement's general
+    clause adds VAT to every bare price.
   - `condition` (needs N ≥ 1): commitment = N, and the subscription starts
     as `awaiting_approval`, which the sweep never charges. Admins see a
     "decision" alert in `BillingAlertsBanner` a week before the period

@@ -1,5 +1,5 @@
 import type { Quote, QuoteBilling } from "../../api/quotes";
-import { billingNeedsCard, firstMonthsLabel, formatIls, formatQuoteDate, PAYMENT_METHOD_LABEL, quoteSchedule } from "../../api/quotes";
+import { billingNeedsCard, firstMonthsLabel, formatIls, formatQuoteDate, freeMonthsLabel, PAYMENT_METHOD_LABEL, quoteSchedule } from "../../api/quotes";
 import { Button } from "../ui/Button";
 
 function formatStamp(iso?: string | null) {
@@ -55,7 +55,7 @@ export function QuoteCard({
   const due = !!signed && !quote.purchased && !suspended;
   const firstAmount = sch.firstTotal;
   const firstWhat = sch.prepaidMonths
-    ? `${setupCount ? "הקמה + " : ""}${firstMonthsLabel(sch.prepaidMonths)}`
+    ? `${setupCount ? "הקמה + " : ""}${firstMonthsLabel(sch.prepaidMonths)}${sch.freeMonths ? ` (${freeMonthsLabel(sch.freeMonths)})` : ""}`
     : hasMonthly ? "הקמה + חודש ראשון" : "הקמה";
 
   return (

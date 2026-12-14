@@ -99,6 +99,10 @@ export interface QuoteFixedPrice {
   /** Going on after the prepaid months depends on this; then the card is not
    *  charged again until an admin confirms it was met. "" = no condition. */
   condition: string;
+  /** How many of the prepaid months are a gift ("חודש אחד מתנה"). Only what
+   *  the client reads changes; atSigning must still cover the other months.
+   *  Absent on quotes saved before 2026-12-14. */
+  freeMonths?: number;
 }
 
 export interface Quote {
@@ -371,17 +375,31 @@ export function quoteSchedule(quote: Pick<Quote, "totals" | "fixedPrice">) {
   const f = quote.fixedPrice ?? null;
   const monthly = T.monthly.count > 0 && T.monthly.total > 0;
   const prepaidMonths = monthly && f ? f.prepaidMonths || 0 : 0;
+  const freeMonths = prepaidMonths > 0 ? Math.min(prepaidMonths, f?.freeMonths || 0) : 0;
   const month1AtSigning = monthly && prepaidMonths === 0;
   return {
     fixed: !!f,
     monthly,
     prepaidMonths,
+    freeMonths,
     month1AtSigning,
     conditional: prepaidMonths > 0 && !!f?.condition,
     condition: prepaidMonths > 0 ? f?.condition || "" : "",
     firstTotal: T.setup.total + (month1AtSigning ? T.monthly.total : 0),
     firstBilledMonth: prepaidMonths > 0 ? prepaidMonths + 1 : 2,
   };
+}
+
+/** "חודש אחד מתנה" / "2 חודשים מתנה" — mirrors backend freeMonthsLabel(). */
+export function freeMonthsLabel(n: number): string {
+  return n === 1 ? "חודש אחד מתנה" : `${n} חודשים מתנה`;
+}
+
+/** The least a fixed price with free months may charge at signing: the
+ *  prepaid months that are not free (the server refuses less). */
+export function minAtSigningForGift(f: Pick<QuoteFixedPrice, "prepaidMonths" | "monthly" | "freeMonths">): number {
+  const free = Math.min(f.prepaidMonths, f.freeMonths || 0);
+  return free > 0 ? (f.prepaidMonths - free) * f.monthly : 0;
 }
 
 /** "החודש הראשון" / "החודשיים הראשונים" / "3 החודשים הראשונים" */

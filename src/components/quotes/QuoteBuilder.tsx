@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   getServiceCatalog, getQuoteDefaults, createQuote, updateQuote, computeQuoteTotals, formatIls, todayISO,
-  quoteSchedule, firstMonthsLabel,
+  quoteSchedule, firstMonthsLabel, freeMonthsLabel, minAtSigningForGift,
   type CatalogService, type Quote, type QuoteClient, type QuoteFixedPrice, type QuoteInput, type QuoteLine,
   type ServiceBilling, type ServiceCatalog,
 } from "../../api/quotes";
@@ -42,7 +42,7 @@ function lineFromService(s: CatalogService): LineState {
 }
 
 const EMPTY_CLIENT: QuoteClient = { name: "", id: "", contact: "", role: "", phone: "", email: "", address: "" };
-const EMPTY_FIXED: QuoteFixedPrice = { atSigning: 0, monthly: 0, vatIncluded: true, prepaidMonths: 0, condition: "" };
+const EMPTY_FIXED: QuoteFixedPrice = { atSigning: 0, monthly: 0, vatIncluded: true, prepaidMonths: 0, freeMonths: 0, condition: "" };
 
 export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   phone: string;
@@ -215,11 +215,13 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
   const activeFixed = useMemo<QuoteFixedPrice | null>(() => {
     if (!fixedOn) return null;
     const hasMonthly = monthlyLines.length > 0;
+    const prepaidMonths = hasMonthly ? Math.max(0, Math.min(36, Math.round(fixed.prepaidMonths) || 0)) : 0;
     return {
       atSigning: Math.max(0, Math.round(fixed.atSigning) || 0),
       monthly: hasMonthly ? Math.max(0, Math.round(fixed.monthly) || 0) : 0,
       vatIncluded: fixed.vatIncluded,
-      prepaidMonths: hasMonthly ? Math.max(0, Math.min(36, Math.round(fixed.prepaidMonths) || 0)) : 0,
+      prepaidMonths,
+      freeMonths: Math.max(0, Math.min(prepaidMonths, Math.round(fixed.freeMonths ?? 0) || 0)),
       condition: hasMonthly && fixed.prepaidMonths > 0 ? fixed.condition.trim() : "",
     };
   }, [fixedOn, fixed, monthlyLines.length]);
@@ -257,6 +259,8 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
     if (activeFixed) {
       if (monthlyLines.length > 0 && activeFixed.monthly <= 0) { toast.warn("הזינו את התשלום החודשי במחיר הכולל"); return; }
       if (activeFixed.atSigning <= 0 && (monthlyLines.length === 0 || activeFixed.prepaidMonths > 0)) { toast.warn("הזינו את הסכום לתשלום בחתימה"); return; }
+      const minGift = minAtSigningForGift(activeFixed);
+      if (activeFixed.atSigning < minGift) { toast.warn(`עם ${freeMonthsLabel(activeFixed.freeMonths ?? 0)}, התשלום בחתימה צריך לכסות לפחות ${formatIls(minGift)}`); return; }
     }
     const input: QuoteInput = {
       lines: lines.map(l => (l.custom
@@ -426,6 +430,7 @@ export function QuoteBuilder({ phone, quote, onClose, onSaved }: {
                   <div className="r"><span>מחיר כולל · כל השירותים "כלול"</span><b>{activeFixed.vatIncluded ? 'כולל מע"מ' : 'מע"מ מתווסף'}</b></div>
                   <div className="big"><span>לתשלום בחתימה (כולל מע"מ)</span><b>{formatIls(schedule.firstTotal)}</b></div>
                   {schedule.prepaidMonths > 0 && <div className="r"><span>מכסה את {setupLines.length ? "ההקמה ו" : ""}{firstMonthsLabel(schedule.prepaidMonths)}</span><b /></div>}
+                  {schedule.freeMonths > 0 && <div className="r"><span>🎁 {freeMonthsLabel(schedule.freeMonths)} ({schedule.prepaidMonths} חודשים במחיר של {schedule.prepaidMonths - schedule.freeMonths})</span><b /></div>}
                   {schedule.monthly && (
                     <div className="r">
                       <span>תשלום חודשי (כולל מע"מ){schedule.prepaidMonths > 0 ? ` · מהחודש ה-${schedule.firstBilledMonth}` : ""}{schedule.conditional ? " · בכפוף לתנאי" : ""}</span>
@@ -683,6 +688,9 @@ function FixedPriceCard({ on, value: f, hasSetup, hasMonthly, onToggle, onChange
 }) {
   const num = (v: string) => Math.max(0, Math.round(Number(v) || 0));
   const prepaid = hasMonthly ? f.prepaidMonths : 0;
+  const free = Math.min(prepaid, f.freeMonths ?? 0);
+  const minGift = minAtSigningForGift({ prepaidMonths: prepaid, monthly: f.monthly, freeMonths: free });
+  const giftShort = free > 0 && f.atSigning < minGift;
   return (
     <div className="qb-card" style={on ? { borderColor: "#F2B63C", boxShadow: "0 0 0 1px #F2B63C inset" } : undefined}>
       <h4>
@@ -708,11 +716,23 @@ function FixedPriceCard({ on, value: f, hasSetup, hasMonthly, onToggle, onChange
             <MiniField label="התשלום בחתימה מכסה (חודשים)">
               <Input type="number" min={0} max={36} value={prepaid} disabled={!hasMonthly} onChange={e => onChange("prepaidMonths", Math.min(36, num(e.target.value)))} />
             </MiniField>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--ink-2)", cursor: "pointer", alignSelf: "end", paddingBottom: 8 }}>
+            <MiniField label={prepaid > 0 ? "מתוכם חודשים מתנה" : "חודשים מתנה: קודם קבעו כמה חודשים מכוסים"}>
+              <Input type="number" min={0} max={prepaid} value={prepaid > 0 ? free : ""} disabled={prepaid < 1} onChange={e => onChange("freeMonths", Math.min(prepaid, num(e.target.value)))} />
+            </MiniField>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--ink-2)", cursor: "pointer", gridColumn: "1 / -1" }}>
               <input type="checkbox" checked={f.vatIncluded} onChange={e => onChange("vatIncluded", e.target.checked)} />
               הסכומים כוללים מע"מ
             </label>
           </div>
+          {free > 0 && f.monthly > 0 && (
+            <div style={{ fontSize: 12, lineHeight: 1.6, padding: "8px 10px", borderRadius: "var(--r-3)", background: giftShort ? "#FDECEC" : "#E8F8EF", color: giftShort ? "#B42318" : "#15803D" }}>
+              🎁 {prepaid} × {formatIls(f.monthly)} = {formatIls(prepaid * f.monthly)} · {freeMonthsLabel(free)} −{formatIls(free * f.monthly)}
+              {" "}→ לפחות <b>{formatIls(minGift)}</b>{f.vatIncluded ? ' כולל מע"מ' : ' + מע"מ'} בחתימה
+              {giftShort
+                ? <> · <button type="button" className="qb-chip" style={{ padding: "1px 8px" }} onClick={() => onChange("atSigning", minGift)}>קבע {formatIls(minGift)}</button></>
+                : f.atSigning > minGift ? ` · ${formatIls(f.atSigning - minGift)} מתוך התשלום בחתימה הם על ההקמה` : hasSetup ? " · ההקמה כלולה" : ""}
+            </div>
+          )}
           {hasMonthly && (
             <MiniField label={prepaid > 0 ? "תנאי להמשך (לא חובה)" : "תנאי להמשך: קודם קבעו כמה חודשים התשלום בחתימה מכסה"}>
               <Textarea
